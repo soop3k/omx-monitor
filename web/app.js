@@ -1,0 +1,324 @@
+"use strict";
+
+// State and formatting
+const $ = id => document.getElementById(id);
+const state = {
+  snapshot: { runs: [] }, runId: null, agentId: null,
+  paused: false, loading: false, detailLoading: false,
+  detail: null, tail: true, offset: 0, limit: 100, detailSeq: 0,
+};
+
+const STATUS = {
+  working: "Pracuje", idle: "Oczekuje", done: "Zakończony",
+  completed: "Zakończony", blocked: "Blokada", failed: "Błąd",
+  error: "Błąd", interrupted: "Przerwany", offline: "Offline",
+  unknown: "Nieznany", draining: "Kończy",
+};
+const EVENT_LABEL = {
+  user: "Użytkownik / polecenie", assistant: "Agent",
+  tool_call: "Wywołanie narzędzia", tool_output: "Wynik narzędzia",
+  event: "Zdarzenie", tool: "Narzędzie",
+};
+
+function node(tag, className = "", value = null) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (value !== null) element.textContent = String(value);
+  return element;
+}
+
+function button(label, handler) {
+  const element = node("button", "", label);
+  element.addEventListener("click", handler);
+  return element;
+}
+
+function formatNumber(value) {
+  return typeof value === "number" ? value.toLocaleString("pl-PL") : "—";
+}
+
+function formatDate(value) {
+  return value ? new Date(typeof value === "number" ? value * 1000 : value).toLocaleString("pl-PL") : "—";
+}
+
+function duration(value) {
+  if (value == null || !Number.isFinite(value)) return "—";
+  const seconds = Math.max(0, Math.floor(value));
+  return Math.floor(seconds / 3600) + "h " + Math.floor(seconds % 3600 / 60) + "m " + seconds % 60 + "s";
+}
+
+function currentRun() {
+  return state.snapshot.runs.find(run => run.id === state.runId);
+}
+
+function currentAgent() {
+  return currentRun()?.agents.find(agent => agent.id === state.agentId);
+}
+
+function matches(query, ...values) {
+  return values.join(" ").toLowerCase().includes(query.toLowerCase());
+}
+
+function pill(status, source = "") {
+  const element = node("span", "pill", STATUS[status] || status);
+  if (Object.hasOwn(STATUS, status)) element.classList.add(status);
+  element.title = source;
+  return element;
+}
+
+function empty(message) {
+  return node("div", "empty", message);
+}
+
+function resetDetails() {
+  state.agentId = null;
+  state.detail = null;
+  state.detailLoading = false;
+  state.detailSeq++;
+}
+
+function selectRun(runId) {
+  state.runId = runId;
+  resetDetails();
+  render();
+}
+
+function selectAgent(agentId) {
+  resetDetails();
+  state.agentId = agentId;
+  state.tail = true;
+  state.offset = 0;
+  $("chat").textContent = "Wczytywanie…";
+  render();
+  fetchDetails(true);
+}
+
+// Sidebar and session summary
+function renderRuns() {
+  const visible = state.snapshot.runs.filter(run =>
+    ($("history").checked || run.active) &&
+    matches($("run-search").value, run.title, run.cwd, run.id)
+  );
+  if (!visible.some(run => run.id === state.runId)) {
+    state.runId = visible[0]?.id || null;
+    resetDetails();
+  }
+  $("run-count").textContent = visible.length;
+  $("runs").replaceChildren(...visible.map(run => {
+    const item = button("", () => selectRun(run.id));
+    item.className = "run" + (run.id === state.runId ? " selected" : "");
+    const title = node("strong");
+    title.append(node("span", "dot" + (run.active ? " active" : "")), run.title);
+    item.append(title, node("small", "", run.cwd || run.home),
+      node("small", "", run.agents.length + " agentów · " + (run.active ? "proces wykryty" : "historia")));
+    return item;
+  }));
+  if (!visible.length) $("runs").append(empty("Brak instancji. Sprawdź ścieżki skanowania."));
+  $("scan-info").textContent = "Homes: " + (state.snapshot.homes || []).length +
+    " · historia: " + (state.snapshot.days ?? "—") + " dni";
+  $("warnings").replaceChildren(...(state.snapshot.warnings || []).map(
+    warning => node("div", "notice", warning)
+  ));
+}
+
+function metric(label, value, note = "") {
+  const card = node("div", "metric");
+  card.append(node("small", "", label), node("strong", "", value));
+  if (note) card.append(node("small", "", note));
+  return card;
+}
+
+function renderOverview(run) {
+  const overview = $("overview");
+  overview.replaceChildren();
+  if (!run) {
+    overview.append(empty("Uruchom OMX i poczekaj na wykrycie logów."));
+    return;
+  }
+  const heading = node("div", "section-title");
+  heading.append(node("h2", "", run.title), pill(run.active ? "working" : "offline", "Proces OMX / Codex"));
+  const known = run.agents.filter(agent => typeof agent.tokens?.total_tokens === "number");
+  const started = run.agents.map(agent => agent.start).filter(Boolean);
+  const elapsed = started.length ? duration((run.active ? Date.now() / 1000 : run.last) - Math.min(...started)) : "—";
+  const metrics = node("div", "metrics");
+  metrics.append(
+    metric("Agenci / wątki", run.agents.length),
+    metric("Praca wg logów", run.agents.filter(agent => agent.display_status === "working").length),
+    metric("Tokeny narastająco", known.length ? formatNumber(known.reduce((sum, agent) => sum + agent.tokens.total_tokens, 0)) : "—",
+      known.length + "/" + run.agents.length + " z pomiarem · nie kredyty"),
+    metric("Czas od pierwszego wątku", elapsed)
+  );
+  overview.append(heading, node("p", "path", run.cwd), node("p", "path", run.id + " · " + run.evidence.join(", ")), metrics);
+}
+
+// Agent list
+function agentCard(agent, run) {
+  const card = node("article", "agent" + (agent.id === state.agentId ? " selected" : ""));
+  const heading = node("div", "section-title");
+  const title = node("h3", "", agent.name + " ");
+  title.append(node("small", "", "· " + agent.role));
+  heading.append(title, pill(agent.display_status || agent.status, agent.status_source));
+  card.append(heading, node("p", "task", agent.task || "Brak zadania w logu"),
+    node("p", "summary", agent.summary || "Brak odpowiedzi agenta"));
+  if (agent.tool) card.append(node("p", "tool", "Ostatnie narzędzie: " + agent.tool));
+  const working = agent.display_status === "working" && run.active;
+  const now = Date.now() / 1000;
+  const elapsed = agent.start ? duration((working ? now : agent.last || agent.start) - agent.start) : "—";
+  const footer = node("div", "agent-footer");
+  const timing = node("div");
+  timing.append(node("small", "", "Czas od startu"), node("strong", "", elapsed));
+  if (working && agent.turn_start) timing.append(node("small", "", "Obecna tura: " + duration(now - agent.turn_start)));
+  timing.append(node("small", "", "Ostatni zapis: " + (agent.last ? duration(now - agent.last) + " temu" : "—")));
+  const tokens = node("div");
+  tokens.append(node("small", "", "Tokeny"), node("strong", "", formatNumber(agent.tokens?.total_tokens)),
+    node("small", "", "Wej. " + formatNumber(agent.tokens?.input_tokens) + " / wyj. " + formatNumber(agent.tokens?.output_tokens)));
+  footer.append(timing, tokens, button("Details ↗", () => selectAgent(agent.id)));
+  card.append(footer);
+  return card;
+}
+
+function renderAgents(run) {
+  const agents = (run?.agents || []).filter(agent =>
+    matches($("agent-search").value, agent.name, agent.role, agent.task, agent.summary)
+  );
+  $("agents").replaceChildren(...agents.map(agent => agentCard(agent, run)));
+  if (!agents.length) $("agents").append(empty("Brak wątków pasujących do wyboru."));
+}
+
+// Details and usage
+function limitLabel(value) {
+  if (typeof value?.used_percent !== "number") return "—";
+  return value.used_percent + "% wykorzystane" + (value.resets_at ? " · reset " + formatDate(value.resets_at) : "");
+}
+
+function renderDetailHeader(agent) {
+  $("details").hidden = !agent;
+  $("workspace").classList.toggle("split", Boolean(agent));
+  if (!agent) return;
+  $("detail-title").textContent = "Details / " + agent.name;
+  $("detail-meta").textContent = agent.id + " · " + (agent.model || "model nieznany");
+  const rate = agent.limits || {};
+  const credit = rate.credits;
+  const balance = credit?.unlimited ? "bez limitu" : credit?.balance != null ? credit.balance + " (saldo konta)" : "brak danych";
+  $("usage").textContent = [
+    "Input " + formatNumber(agent.tokens?.input_tokens),
+    "cached " + formatNumber(agent.tokens?.cached_input_tokens),
+    "output " + formatNumber(agent.tokens?.output_tokens),
+    "reasoning " + formatNumber(agent.tokens?.reasoning_output_tokens),
+    "Źródło: " + (agent.usage_source || "—"),
+    "Limity konta: " + limitLabel(rate.primary) + " / " + limitLabel(rate.secondary),
+    "Kredyty: " + balance,
+  ].join(" · ");
+}
+
+function renderDetail() {
+  const data = state.detail;
+  if (!data) return;
+  const filter = $("filter").value;
+  const entries = (data.entries || []).filter(entry =>
+    filter === "all" ||
+    filter === "messages" && ["user", "assistant", "tool"].includes(entry.kind) ||
+    filter === "tools" && entry.kind.startsWith("tool_") ||
+    filter === entry.kind
+  );
+  const chat = $("chat");
+  const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60;
+  const scroll = chat.scrollTop;
+  chat.replaceChildren(...entries.map(entry => {
+    const item = node("article", "message");
+    if (Object.hasOwn(EVENT_LABEL, entry.kind)) item.classList.add(entry.kind);
+    const heading = node("div", "section-title");
+    heading.append(node("strong", "", EVENT_LABEL[entry.kind] || entry.kind), node("small", "", formatDate(entry.time)));
+    item.append(heading, node("pre", "", entry.text));
+    return item;
+  }));
+  if (!entries.length) chat.append(empty(data.message || "Brak wpisów w tym widoku."));
+  chat.scrollTop = state.tail && atBottom ? chat.scrollHeight : scroll;
+  const offset = data.offset || 0;
+  $("page-info").textContent = (data.total ? offset + 1 : 0) + "–" + (offset + (data.entries || []).length) + " / " + (data.total || 0);
+  $("older").disabled = offset <= 0;
+  $("newer").disabled = data.next == null;
+  $("tail").textContent = state.tail ? "● Na żywo" : "Na żywo ↓";
+}
+
+function render() {
+  renderRuns();
+  const run = currentRun();
+  renderOverview(run);
+  renderAgents(run);
+  if (state.agentId && !currentAgent()) resetDetails();
+  renderDetailHeader(currentAgent());
+}
+
+// HTTP and polling
+async function getJSON(url) {
+  const response = await fetch(url, { cache: "no-store" });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || response.status);
+  return result;
+}
+
+async function fetchDetails(force = false) {
+  if (!state.agentId || state.detailLoading && !force) return;
+  const agentId = state.agentId;
+  const seq = ++state.detailSeq;
+  state.detailLoading = true;
+  try {
+    const query = new URLSearchParams({
+      id: agentId, offset: state.offset, limit: state.limit, tail: state.tail ? 1 : 0,
+    });
+    const data = await getJSON("/api/details?" + query);
+    if (seq !== state.detailSeq || agentId !== state.agentId) return;
+    if (JSON.stringify(state.detail) !== JSON.stringify(data)) {
+      state.detail = data;
+      renderDetail();
+    }
+  } catch (error) {
+    if (seq === state.detailSeq) $("chat").textContent = error.message;
+  } finally {
+    if (seq === state.detailSeq) state.detailLoading = false;
+  }
+}
+
+async function refresh() {
+  if (state.loading) return;
+  state.loading = true;
+  try {
+    state.snapshot = await getJSON("/api/runs");
+    $("connection").textContent = "● " + new Date().toLocaleTimeString("pl-PL");
+    $("connection").classList.remove("error");
+    render();
+    if (state.agentId && state.tail) fetchDetails();
+  } catch (error) {
+    $("connection").textContent = "Offline: " + error.message;
+    $("connection").classList.add("error");
+  } finally {
+    state.loading = false;
+  }
+}
+
+$("close").onclick = () => { resetDetails(); render(); };
+$("older").onclick = () => {
+  state.tail = false;
+  state.offset = Math.max(0, (state.detail?.offset || 0) - state.limit);
+  fetchDetails(true);
+};
+$("newer").onclick = () => {
+  state.tail = false;
+  state.offset = state.detail?.next || 0;
+  fetchDetails(true);
+};
+$("tail").onclick = () => { state.tail = true; fetchDetails(true); };
+$("filter").onchange = renderDetail;
+$("run-search").oninput = render;
+$("agent-search").oninput = render;
+$("history").onchange = render;
+$("refresh").onclick = refresh;
+$("pause").onclick = () => {
+  state.paused = !state.paused;
+  $("pause").textContent = state.paused ? "Wznów" : "Wstrzymaj";
+  if (!state.paused) refresh();
+};
+
+refresh();
+setInterval(() => { if (!state.paused) refresh(); }, 4000);
