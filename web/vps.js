@@ -48,15 +48,17 @@ const VPS = (() => {
     return wrapper;
   }
 
-  function actions(label, key, payload, allowed) {
+  function actions(label, key, payload, allowed, groupAction = false, groupKey = null) {
     const group = node("div", "resource-actions");
     if (!allowed) {
       group.append(node("small", "", "Chroniony / brak uprawnień"));
       return group;
     }
     for (const force of [false, true]) {
-      const control = button(force ? "Kill" : "Stop", () => act(label, key, payload, force));
-      control.disabled = view.pending.has(key);
+      const caption = force ? "Kill" : "Stop";
+      const control = button(groupAction ? caption + " grupę" : caption, () => act(label, key, payload, force));
+      control.disabled = view.pending.has(key) || (groupKey !== null && view.pending.has(groupKey)) ||
+        (groupAction && payload.ids.some(id => view.pending.has("docker:" + id)));
       if (force) control.className = "danger-button";
       group.append(control);
     }
@@ -77,7 +79,7 @@ const VPS = (() => {
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || response.status);
-      $("vps-action-status").textContent = result.message + " " + label;
+      $("vps-action-status").textContent = (result.ok === false ? "Częściowy wynik: " : "") + result.message + " " + label;
     } catch (error) {
       $("vps-action-status").textContent = "Błąd: " + error.message;
     } finally {
@@ -145,12 +147,23 @@ const VPS = (() => {
       );
       heading.append(title, totals);
       section.append(heading);
+      const projectKey = "project:" + key;
+      if (key) {
+        const controls = node("div", "docker-group-controls");
+        controls.append(actions(
+          key + " (" + group.rows.length + " kontenerów)",
+          projectKey,
+          {kind: "docker_project", project: key, ids: group.rows.map(row => row.id)},
+          group.rows.every(row => row.can_stop), true
+        ));
+        section.append(controls);
+      }
       if (section.open) {
         section.append(table(["Kontener", "Status", "RAM", "CPU", "PID count", "Akcje"], group.rows.map(row => {
           const label = node("div");
           label.append(node("strong", "", row.name), node("p", "muted", row.image || ""));
           return [label, row.status, row.memory, row.cpu, row.pids,
-            actions(row.name, "docker:" + row.id, {kind: "container", id: row.id}, row.can_stop)];
+            actions(row.name, "docker:" + row.id, {kind: "container", id: row.id}, row.can_stop, false, key ? projectKey : null)];
         })));
       }
       heading.addEventListener("click", event => {
