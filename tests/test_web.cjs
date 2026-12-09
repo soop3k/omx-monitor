@@ -41,3 +41,20 @@ test("group and sort Compose containers by measured memory", () => {
   assert.equal(groups[2].memory.value, null);
   assert.equal(docker.memoryBytes("1.5GB / 8GB"), 1500000000);
 });
+
+test("goal and meaningful activity remain visible despite opaque exec", () => {
+  const agent = {
+    display_status: "working", delegated_task: "Review integration tests",
+    progress: {
+      updates: [{time: 20, text: "Checking API contract before running integration tests"}],
+      activity: {
+        current: [{kind: "command", time: 21, command: ""}],
+        last: {kind: "command", time: 21, command: ""},
+        timeline: [{kind: "command", time: 21, command: ""}],
+      },
+    },
+  };
+  assert.equal(activity.goal(agent), "Review integration tests");
+  assert.equal(activity.summary(agent), "Checking API contract before running integration tests");
+  assert.equal(activity.summary({display_status: "working", progress: {activity: {current: [{kind: "command"}]}}}), "Brak szczegółów bieżącej operacji w logu.");
+});
