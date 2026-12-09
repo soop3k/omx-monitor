@@ -6,6 +6,7 @@ import binascii
 import getpass
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import secrets
@@ -37,12 +38,18 @@ class Access:
     def __init__(self, path=None):
         path = CONFIG if path is None else Path(path)
         self.origin = self.username = self.salt = self.digest = None
+        self.networks = []
         try:
             raw = path.read_text()
         except FileNotFoundError:
             return
         data = json.loads(raw)
         self.origin = validate_origin(data["origin"])
+        if data.get("mode") == "ip":
+            self.networks = [ipaddress.ip_network(value, strict=False) for value in data["allowed_ips"]]
+            if not self.networks or any(network.prefixlen == 0 for network in self.networks):
+                raise ValueError("A restricted IP allowlist is required")
+            return
         self.username = data["username"]
         self.salt = bytes.fromhex(data["salt"])
         self.digest = bytes.fromhex(data["digest"])
@@ -65,6 +72,18 @@ class Access:
     def authenticated(self, headers):
         if not self.origin:
             return True
+        if self.networks:
+            origin = self.expected_origin(headers)
+            if origin and origin.startswith("http://"):
+                return True
+            if origin != self.origin:
+                return False
+            try:
+                # The loopback reverse proxy must overwrite this header with the peer IP.
+                address = ipaddress.ip_address(headers.get("X-OMX-Client-IP", ""))
+            except ValueError:
+                return False
+            return any(address in network for network in self.networks)
         auth = headers.get("Authorization", "")
         if not auth.startswith("Basic ") or len(auth) > 4096:
             return False
@@ -85,21 +104,31 @@ def configure():
     parser = argparse.ArgumentParser(description="Configure authenticated HTTPS access")
     parser.add_argument("origin")
     parser.add_argument("--username", default="admin")
+    parser.add_argument("--allow-ip", action="append", default=[], help="Passwordless access for trusted client IP/CIDR; repeatable")
     args = parser.parse_args()
     try:
         origin = validate_origin(args.origin)
     except ValueError as error:
         parser.error(str(error))
-    if not args.username or ":" in args.username:
-        parser.error("Invalid username")
-    password = getpass.getpass("Dashboard password (minimum 12 characters): ")
-    if len(password) < 12 or password != getpass.getpass("Repeat password: "):
-        parser.error("Passwords do not match or password is too short")
-    salt = secrets.token_bytes(16)
-    data = {
-        "origin": origin, "username": args.username,
-        "salt": salt.hex(), "digest": derive(password, salt).hex(),
-    }
+    if args.allow_ip:
+        try:
+            networks = [ipaddress.ip_network(value, strict=False) for value in args.allow_ip]
+            if any(network.prefixlen == 0 for network in networks):
+                raise ValueError("An unrestricted network is not allowed")
+        except ValueError as error:
+            parser.error(str(error))
+        data = {"origin": origin, "mode": "ip", "allowed_ips": [str(network) for network in networks]}
+    else:
+        if not args.username or ":" in args.username:
+            parser.error("Invalid username")
+        password = getpass.getpass("Dashboard password (minimum 12 characters): ")
+        if len(password) < 12 or password != getpass.getpass("Repeat password: "):
+            parser.error("Passwords do not match or password is too short")
+        salt = secrets.token_bytes(16)
+        data = {
+            "origin": origin, "username": args.username,
+            "salt": salt.hex(), "digest": derive(password, salt).hex(),
+        }
     CONFIG.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     temp = CONFIG.with_name("access." + secrets.token_hex(8) + ".tmp")
     try:
