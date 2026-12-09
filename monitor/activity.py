@@ -112,7 +112,7 @@ def classify(name, raw):
         result.update(command=shorten(redact(command), 400), files=paths)
         if re.search(r"\b(?:pytest|unittest|jest|vitest|playwright\s+test|mvn\s+(?:test|verify)|gradle\s+test|npm\s+(?:run\s+)?test|go\s+test|cargo\s+test)\b", command):
             result.update(kind="test", label="Uruchamia testy")
-        elif re.search(r"\brm\s+(?:-\S+\s+)*\S+", command):
+        elif re.search(r"(?:^|[;&|]\s*|\bsudo\s+)(?:\S*/)?rm\s+(?:-\S+\s+)*\S+", command):
             result.update(kind="cleanup", label="Usuwa pliki lub katalogi")
             targets = []
             for index, word in enumerate(words):
