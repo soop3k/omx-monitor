@@ -17,7 +17,7 @@ test("working agents first, then most recently active", () => {
 
 test("short agent summary includes file and waiting state", () => {
   const agent = {display_status: "working", progress: {activity: {current: [{kind: "edit", files: ["src/main.py"]}]}}};
-  assert.equal(activity.summary(agent), "Edytuje: main.py");
+  assert.equal(activity.summary(agent), "Implementacja lub modyfikacja rozwiązania.");
   assert.equal(activity.summary({...agent, display_status: "waiting"}), "Oczekuje na wynik subagentów");
   assert.equal(activity.active({...agent, display_status: "stale"}), false);
   assert.match(activity.summary({...agent, display_status: "stale"}), /Brak aktualnej aktywności/);
@@ -62,4 +62,19 @@ test("goal and meaningful activity remain visible despite opaque exec", () => {
 test("implementation owner instructions become a concise goal", () => {
   assert.equal(activity.goal({task: "You are the implementation owner for OpenSpec mvp-1a-first-market-import task 3.1 only. Work directly in /home/soop3k/work/tr-ai-ding."}), "Implementacja: OpenSpec mvp-1a-first-market-import task 3.1");
   assert.equal(activity.actionSummary({kind: "cleanup", label: "Usuwa pliki lub katalogi", files: ["/tmp/test-output"], command: "rm -rf /tmp/test-output"}), "Usuwa pliki lub katalogi: test-output");
+});
+
+test("task descriptions and plan steps override technical polling", () => {
+  const agent = {
+    display_status: "working",
+    task_description: "Import historical market data",
+    progress: {
+      plan: [{step: "Verify import retry behavior", status: "in_progress"}],
+      activity: {current: [{kind: "poll", command: ""}]}
+    }
+  };
+  assert.equal(activity.goal(agent), "Import historical market data");
+  assert.equal(activity.summary(agent), "Verify import retry behavior");
+  assert.equal(activity.goal({task: "<skill> injected content"}), "Brak rzeczywistego celu w logu.");
+  assert.equal(activity.summary({display_status: "working", summary: "const r = await tools.write_stdin({session_id: 1});"}), "Brak szczegółów bieżącej operacji w logu.");
 });
