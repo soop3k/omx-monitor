@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from monitor.vps import (
     VPSMonitor, can_stop_process, compose_project, cpu_percent, docker_snapshot,
-    stop_container, stop_process,
+    stop_container, stop_process, stop_project,
 )
 
 
@@ -51,6 +51,33 @@ class VPSMonitorTest(unittest.TestCase):
         with patch("monitor.vps.docker_command", side_effect=[json.dumps({"ID": identity}), ""]) as docker:
             stop_container(identity, force=True)
             docker.assert_called_with("kill", identity, timeout=15)
+
+    def test_stop_project_targets_only_confirmed_containers(self):
+        identities = ["a" * 64, "b" * 64]
+        rows = [json.dumps({"ID": value, "Labels": "com.docker.compose.project=trade"}) for value in identities]
+        other = json.dumps({"ID": "c" * 64, "Labels": "com.docker.compose.project=other"})
+        with patch("monitor.vps.docker_command", side_effect=["\n".join(rows + [other]), "", other]) as docker:
+            result = stop_project("trade", identities)
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["remaining"], 0)
+            docker.assert_any_call("stop", "--time", "10", *identities, timeout=60)
+
+    def test_stop_project_rejects_changed_membership(self):
+        identity = "a" * 64
+        listing = json.dumps({"ID": identity, "Labels": "com.docker.compose.project=trade"})
+        with patch("monitor.vps.docker_command", return_value=listing) as docker:
+            with self.assertRaises(ValueError):
+                stop_project("trade", [identity, "b" * 64], force=True)
+            docker.assert_called_once()
+
+    def test_kill_project_reports_remaining_containers(self):
+        identity = "a" * 64
+        listing = json.dumps({"ID": identity, "Labels": "com.docker.compose.project=trade"})
+        with patch("monitor.vps.docker_command", side_effect=[listing, "", listing]) as docker:
+            result = stop_project("trade", [identity], force=True)
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["remaining"], 1)
+            docker.assert_any_call("kill", identity, timeout=30)
 
     def test_process_identity_and_protection(self):
         row = {"pid": 42, "uid": 1000, "name": "python", "state": "S", "start": 10}
