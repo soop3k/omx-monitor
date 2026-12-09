@@ -25,7 +25,7 @@ def collect_agents(homes, processes, openfiles, reader, days, now):
                 if agent["pid"]:
                     agent["pane"] = processes.get(agent["pid"], {}).get("env", {}).get("TMUX_PANE")
                 old = agents.get(agent["id"])
-                if old is None or (bool(agent["pid"]), agent["last"]) > (bool(old["pid"]), old["last"]):
+                if old is None or (bool(agent["pid"]), agent["last"]) > (bool(old["pid"]), old["last"] or 0):
                     agents[agent["id"]] = agent
             except OSError:
                 continue
@@ -59,6 +59,31 @@ def match_workers(agents, workers):
                 team_session=worker["team_session"], pane=worker["pane"] or agent["pane"],
             )
             worker["matched"] = True
+
+
+def link_delegations(agents):
+    """Connect explicit spawn results when session metadata lacks a parent."""
+    for parent in list(agents.values()):
+        children = parent.get("progress", {}).get("activity", {}).get("children", [])
+        for child in children:
+            child_id = child["id"]
+            if child_id == parent["id"]:
+                continue
+            if child_id in agents:
+                agent = agents[child_id]
+                if not agent.get("parent"):
+                    agent["parent"] = parent["id"]
+                if agent["parent"] == parent["id"]:
+                    agent["delegated_task"] = child["task"]
+                continue
+            agents[child_id] = {
+                "id": child_id, "parent": parent["id"], "name": child["role"] or "Subagent",
+                "role": child["role"] or "subagent", "home": parent["home"], "cwd": parent["cwd"],
+                "task": child["task"], "delegated_task": child["task"],
+                "summary": "Delegacja zapisana; brak osobnego transkryptu.",
+                "status": "unknown", "last": None, "start": None, "tokens": {},
+                "pid": None, "pane": None, "path": None,
+            }
 
 
 class RunGrouper:
@@ -177,6 +202,9 @@ class RunGrouper:
                     status, source = agent["status"], "last transcript event (not a heartbeat)"
                 else:
                     status, source = "offline", "no live process matched"
+                current = agent.get("progress", {}).get("activity", {}).get("current", [])
+                if status in {"working", "running", "busy"} and any(action["kind"] == "wait" for action in current):
+                    status, source = "waiting", "recorded wait tool call without result"
                 agent.update(display_status=status, status_source=source)
                 agent['reply_reason'] = reply_reason(agent)
             group["agents"].sort(key=lambda agent: (
@@ -201,6 +229,7 @@ class Monitor:
             processes, openfiles, omx = process_scan()
             homes, states, warnings = discover(self.config, processes)
             agents = collect_agents(homes, processes, openfiles, self.reader, self.config.days, now)
+            link_delegations(agents)
             workers = team_workers(states)
             match_workers(agents, workers)
             grouper = RunGrouper(agents, processes, self.config.include_codex)
