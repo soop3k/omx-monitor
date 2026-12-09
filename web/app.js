@@ -234,26 +234,75 @@ function progressPanel(agent, expanded = false) {
   return panel;
 }
 
-// Agent list
-function agentCard(agent, run) {
-  const card = node("article", "agent" + (agent.id === state.agentId ? " selected" : ""));
+// Ranked agents and parallel live previews.
+function agentHeading(agent) {
+  const title = node("div", "agent-identity");
+  title.append(node("strong", "", agent.name), node("small", "", agent.role || "Agent"));
+  return title;
+}
+
+function parentLabel(agent, byId) {
+  if (agent.parent) return "Nadrzędny: " + (byId.get(agent.parent)?.name || agent.parent);
+  const children = [...byId.values()].filter(item => item.parent === agent.id);
+  return children.length ? "Orchestrator · " + children.length + " subagentów" : "";
+}
+
+function agentCard(agent, run, byId) {
+  const activity = AgentActivity;
+  const card = node("article", "agent compact-agent" + (agent.id === state.agentId ? " selected" : ""));
   const heading = node("div", "section-title");
-  const title = node("h3", "", agent.name + " ");
-  title.append(node("small", "", "· " + agent.role));
-  heading.append(title, pill(agent.display_status || agent.status, agent.status_source));
-  card.append(heading, progressPanel(agent));
-  const working = ["working", "running", "busy", "waiting"].includes(agent.display_status) && run.active;
+  heading.append(agentHeading(agent), pill(activity.status(agent), agent.status_source));
+  const summary = node("p", "compact-summary", activity.summary(agent));
+  const parent = parentLabel(agent, byId);
+  card.append(heading);
+  if (parent) card.append(node("small", "parent-label", parent));
+  card.append(summary);
+
   const now = Date.now() / 1000;
-  const elapsed = agent.start ? duration((working ? now : agent.last || agent.start) - agent.start) : "—";
-  const footer = node("div", "agent-footer");
-  const timing = node("div");
-  timing.append(node("small", "", "Czas od startu"), node("strong", "", elapsed));
-  if (working && agent.turn_start) timing.append(node("small", "", "Obecna tura: " + duration(now - agent.turn_start)));
-  timing.append(node("small", "", "Ostatni zapis: " + (agent.last ? duration(now - agent.last) + " temu" : "—")));
-  const tokens = node("div");
-  tokens.append(node("small", "", "Tokeny"), node("strong", "", formatNumber(agent.tokens?.total_tokens)),
-    node("small", "", "Wej. " + formatNumber(agent.tokens?.input_tokens) + " / wyj. " + formatNumber(agent.tokens?.output_tokens)));
-  footer.append(timing, tokens, button("Details ↗", () => selectAgent(agent.id)));
+  const started = activity.timestamp(agent.start);
+  const end = run.active && activity.active(agent) ? now : activity.timestamp(agent.last) || started;
+  const elapsed = started ? duration(end - started) : "—";
+  const footer = node("div", "compact-footer");
+  footer.append(
+    node("small", "", elapsed + " · " + formatNumber(agent.tokens?.total_tokens) + " tok."),
+    button("Details", () => selectAgent(agent.id))
+  );
+  card.append(footer);
+  return card;
+}
+
+function liveCard(agent, byId) {
+  const activity = AgentActivity;
+  const card = node("article", "live-agent");
+  const heading = node("div", "section-title");
+  heading.append(agentHeading(agent), pill(activity.status(agent), agent.status_source));
+  card.append(heading);
+  const parent = parentLabel(agent, byId);
+  if (parent) card.append(node("small", "parent-label", parent));
+  card.append(node("p", "live-summary", activity.summary(agent)));
+
+  const task = activity.compact(agent.delegated_task || agent.task, 110);
+  if (task) card.append(node("p", "live-task", "Cel: " + task));
+  const actions = agent.progress?.activity?.timeline || [];
+  const recent = actions.slice(-3).reverse();
+  if (recent.length) {
+    const list = node("div", "live-timeline");
+    for (const action of recent) {
+      const row = node("div", "live-event");
+      const stamp = activity.timestamp(action.time);
+      const time = stamp ? new Date(stamp * 1000).toLocaleTimeString("pl-PL") : "—";
+      row.append(node("small", "", time), node("span", "", activity.actionSummary(action, action.outcome !== "requested")));
+      list.append(row);
+    }
+    card.append(list);
+  }
+  const footer = node("div", "compact-footer");
+  const last = activity.timestamp(agent.last);
+  const events = activity.recentActions(agent).length;
+  footer.append(
+    node("small", "", events + " zdarzeń / min · " + (last ? "zapis " + duration(Date.now() / 1000 - last) + " temu" : "brak zapisu")),
+    button("Details", () => selectAgent(agent.id))
+  );
   card.append(footer);
   return card;
 }
@@ -261,64 +310,23 @@ function agentCard(agent, run) {
 function renderAgents(run) {
   const agents = run?.agents || [];
   const byId = new Map(agents.map(agent => [agent.id, agent]));
-  const children = new Map();
-  for (const agent of agents) {
-    if (agent.parent && byId.has(agent.parent) && agent.parent !== agent.id) {
-      if (!children.has(agent.parent)) children.set(agent.parent, []);
-      children.get(agent.parent).push(agent);
-    }
-  }
   const query = $("agent-search").value;
-  const visible = new Set(agents.filter(agent =>
+  const ranked = AgentActivity.sorted(agents);
+  const visible = ranked.filter(agent =>
     matches(query, agent.name, agent.role, agent.task, agent.summary, agent.delegated_task)
-  ).map(agent => agent.id));
-  // Preserve the ancestors of matching workers, even when filtered.
-  for (const id of [...visible]) {
-    const seen = new Set([id]);
-    let parent = byId.get(id)?.parent;
-    while (parent && byId.has(parent) && !seen.has(parent)) {
-      seen.add(parent);
-      visible.add(parent);
-      parent = byId.get(parent).parent;
-    }
-  }
-  const rendered = new Set();
-  function branch(agent, depth) {
-    if (rendered.has(agent.id) || !visible.has(agent.id)) return null;
-    rendered.add(agent.id);
-    const wrapper = node("div", "agent-branch");
-    const descendants = children.get(agent.id) || [];
-    const label = depth === 0
-      ? (agent.parent ? "Wątek bez odnalezionego rodzica" : descendants.length ? "Agent nadrzędny / Orchestrator" : "Niezależny wątek / brak potwierdzonego powiązania")
-      : "Subagent · poziom " + depth;
-    wrapper.append(node("div", "branch-label", label), agentCard(agent, run));
-    if (descendants.length) {
-      const delegated = node("div", "delegated");
-      const count = descendants.filter(item => ["working", "running", "busy"].includes(item.display_status)).length;
-      const waiting = descendants.filter(item => ["waiting", "idle", "blocked"].includes(item.display_status)).length;
-      delegated.append(node("div", "branch-label", "Delegowane zadania: " + descendants.length + " · pracuje " + count + " · oczekuje " + waiting));
-      for (const child of descendants) {
-        const childView = branch(child, depth + 1);
-        if (childView) delegated.append(childView);
-      }
-      wrapper.append(delegated);
-    }
-    return wrapper;
-  }
-  const container = $("agents");
-  container.replaceChildren();
-  for (const agent of agents) {
-    if (!agent.parent || !byId.has(agent.parent)) {
-      const view = branch(agent, 0);
-      if (view) container.append(view);
-    }
-  }
-  // Recover incomplete or cyclic metadata without inventing relationships.
-  for (const agent of agents) {
-    const view = branch(agent, 0);
-    if (view) container.append(view);
-  }
-  if (!rendered.size) container.append(empty("Brak wątków pasujących do wyboru."));
+  );
+  const list = $("agents");
+  list.replaceChildren(...visible.map(agent => agentCard(agent, run, byId)));
+  if (!visible.length) list.append(empty("Brak agentów pasujących do wyboru."));
+
+  // Every active worker automatically receives a live panel; waiting
+  // orchestrators remain visible while their delegated work continues.
+  const live = run?.active ? ranked.filter(agent =>
+    AgentActivity.active(agent) || AgentActivity.status(agent) === "waiting"
+  ) : [];
+  $("live-count").textContent = live.length;
+  $("live-agents").replaceChildren(...live.map(agent => liveCard(agent, byId)));
+  if (!live.length) $("live-agents").append(empty("Brak aktywnych agentów w tej instancji."));
 }
 
 // Details and usage
@@ -329,7 +337,7 @@ function limitLabel(value) {
 
 function renderDetailHeader(agent) {
   $("details").hidden = !agent;
-  $("workspace").classList.toggle("split", Boolean(agent));
+  $("workspace").classList.toggle("detail-open", Boolean(agent));
   if (!agent) return;
   $("detail-title").textContent = "Details / " + agent.name;
   $("detail-progress").replaceChildren(progressPanel(agent, true));
