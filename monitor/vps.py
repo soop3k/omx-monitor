@@ -11,7 +11,6 @@ from collections import deque
 from pathlib import Path
 
 PROC = Path("/proc")
-MIB = 1024 * 1024
 CLOCK_TICKS = os.sysconf("SC_CLK_TCK")
 HISTORY_SIZE = 360
 INTERVAL = 5
@@ -88,11 +87,12 @@ def protected_processes():
     return protected
 
 
-def can_stop_process(row):
+def can_stop_process(row, protected=None):
+    protected = protected_processes() if protected is None else protected
     return (
         row["uid"] == os.getuid()
         and os.getuid() != 0
-        and row["pid"] not in protected_processes()
+        and row["pid"] not in protected
         and row["state"] not in {"Z", "X"}
         and row["name"] not in {"sshd", "systemd", "caddy", "dockerd", "containerd", "containerd-shim", "tmux"}
     )
@@ -100,6 +100,7 @@ def can_stop_process(row):
 
 def processes(previous, elapsed):
     rows = []
+    protected = protected_processes()
     for path in PROC.glob("[0-9]*"):
         row = process_info(path)
         if not row:
@@ -107,7 +108,7 @@ def processes(previous, elapsed):
         key = (row["pid"], row["start"])
         old = previous.get(key)
         row["cpu"] = round(max(0, row["ticks"] - old) / CLOCK_TICKS / elapsed * 100, 1) if old is not None and elapsed > 0 else None
-        row["can_stop"] = can_stop_process(row)
+        row["can_stop"] = can_stop_process(row, protected)
         rows.append(row)
     ticks = {(row["pid"], row["start"]): row["ticks"] for row in rows}
     return sorted(rows, key=lambda row: row["rss"], reverse=True)[:100], ticks
@@ -148,6 +149,7 @@ def docker_snapshot():
             "status": container.get("Status"), "cpu": stat.get("CPUPerc"),
             "memory": stat.get("MemUsage"), "memory_percent": stat.get("MemPerc"),
             "pids": stat.get("PIDs"),
+            "project": container.get("Labels", "").split("com.docker.compose.project=", 1)[-1].split(",", 1)[0] if "com.docker.compose.project=" in container.get("Labels", "") else None,
             "can_stop": True,
         })
     return {"available": True, "count": len(rows), "rows": rows, "error": warning}
@@ -215,7 +217,9 @@ class VPSMonitor:
         pressure = {}
         for resource in ("cpu", "memory", "io"):
             pressure[resource] = read_text(PROC / "pressure" / resource).strip()
+        vmstat = dict(line.split() for line in read_text(PROC / "vmstat").splitlines() if len(line.split()) == 2)
         sample = {
+            "oom_kills": int(vmstat["oom_kill"]) if "oom_kill" in vmstat else None,
             "time": time.time(), "cpu": cpu, "cores": os.cpu_count(),
             "memory": mem, "disk": {"total": disk.total, "used": disk.used, "free": disk.free},
             "load": loads, "uptime": float(read_text(PROC / "uptime").split()[0]),
