@@ -1,0 +1,211 @@
+"""Parse recorded Codex events without making model requests."""
+
+import json
+from pathlib import Path
+
+from .common import number, obj, parse_time, redact, shorten, text
+
+TOKEN_KEYS = (
+    "input_tokens", "cached_input_tokens", "output_tokens",
+    "reasoning_output_tokens", "total_tokens",
+)
+TOOL_CALLS = {
+    "function_call", "custom_tool_call", "local_shell_call",
+    "web_search_call", "mcp_tool_call",
+}
+TOOL_RESULTS = {"function_call_output", "custom_tool_call_output", "mcp_tool_call_output"}
+CONTEXT_PREFIXES = ("<environment_context>", "<permissions instructions>", "# AGENTS.md instructions")
+
+
+def token_values(usage):
+    return {key: number(usage.get(key)) for key in TOKEN_KEYS}
+
+
+def spawn_metadata(meta):
+    source = obj(meta.get("source"))
+    subagent = obj(source.get("subagent") or source.get("sub_agent"))
+    spawn = obj(subagent.get("thread_spawn"))
+    return (
+        spawn.get("parent_thread_id") or meta.get("parent_thread_id"),
+        spawn.get("agent_nickname") or meta.get("agent_nickname"),
+        spawn.get("agent_role") or meta.get("agent_role"),
+    )
+
+
+class Transcript:
+    def __init__(self, detail=False):
+        self.detail = detail
+        self.meta = {}
+        self.entries = []
+        self.recent = []
+        self.fallback_messages = []
+        self.message_count = 0
+        self.tokens = token_values({})
+        self.usage_records = []
+        self.cumulative = False
+        self.usage_at = None
+        self.limits = None
+        self.status = "unknown"
+        self.model = None
+        self.start = self.last = self.turn_start = None
+        self.task = self.summary = self.tool = ""
+        self.pending = {}
+        self.turns = self.malformed = 0
+
+    def add(self, timestamp, kind, value):
+        value = redact(value)
+        if not value:
+            return
+        entry = {"time": timestamp, "kind": kind, "text": value}
+        self.recent.append({**entry, "text": value[:1000]})
+        self.recent = self.recent[-8:]
+        if self.detail:
+            self.entries.append(entry)
+
+    def message(self, timestamp, role, value, recorded=True):
+        if role == "user" and value and not value.startswith(CONTEXT_PREFIXES):
+            self.task = value
+        elif role == "assistant" and value:
+            self.summary = value
+        if recorded:
+            self.message_count += 1
+            self.add(timestamp, role, value)
+        else:
+            self.fallback_messages.append((timestamp, role, value))
+
+    def event(self, timestamp, payload):
+        kind = payload.get("type")
+        if kind == "token_count":
+            usage = obj(obj(payload.get("info")).get("total_token_usage"))
+            if usage:
+                self.tokens = token_values(usage)
+                self.cumulative = True
+                self.usage_at = timestamp
+            if isinstance(payload.get("rate_limits"), dict):
+                self.limits = payload["rate_limits"]
+        elif kind in {"task_started", "turn_started"}:
+            self.status = "working"
+            self.turns += 1
+            self.turn_start = parse_time(timestamp)
+        elif kind in {"task_complete", "turn_completed"}:
+            self.status = "idle"
+        elif kind in {"turn_aborted", "task_failed", "error"}:
+            self.status = "interrupted" if kind == "turn_aborted" else "error"
+            self.add(timestamp, "event", text(payload.get("message") or kind))
+        elif kind in {"user_message", "agent_message"}:
+            role = "user" if kind == "user_message" else "assistant"
+            self.message(timestamp, role, text(payload.get("message")), recorded=False)
+
+    def response(self, timestamp, payload):
+        kind = payload.get("type")
+        if kind == "message" and payload.get("role") in {"user", "assistant", "tool"}:
+            self.message(timestamp, payload["role"], text(payload.get("content")))
+        elif kind in TOOL_CALLS:
+            name = payload.get("name") or kind
+            argument = text(payload.get("arguments") or payload.get("input") or payload.get("action") or "")
+            self.tool = f"{name}: {shorten(argument, 180)}"
+            call_id = payload.get("call_id") or payload.get("id")
+            if call_id:
+                self.pending[call_id] = self.tool
+            self.add(timestamp, "tool_call", f"{name}\n{argument}")
+        elif kind in TOOL_RESULTS:
+            self.pending.pop(payload.get("call_id"), None)
+            self.add(timestamp, "tool_output", text(payload.get("output") or payload.get("content")))
+
+    def accept(self, record):
+        kind, payload = record.get("type"), obj(record.get("payload"))
+        timestamp = record.get("timestamp")
+        time = parse_time(timestamp)
+        if time is not None:
+            self.start = time if self.start is None else min(self.start, time)
+            self.last = time if self.last is None else max(self.last, time)
+        if kind == "session_meta" and not self.meta:
+            self.meta = payload
+            self.model = payload.get("model")
+        elif kind == "turn_context":
+            self.model = payload.get("model") or self.model
+        elif kind == "event_msg":
+            self.event(timestamp, payload)
+        elif kind == "response_item":
+            self.response(timestamp, payload)
+        elif kind == "token_usage_record":
+            usage = obj(payload.get("token_usage") or payload.get("usage") or payload)
+            self.usage_records.append((payload.get("response_id"), token_values(usage), timestamp))
+        elif kind == "compacted":
+            self.add(timestamp, "event", "Context compacted")
+
+    def finish(self, path, mtime):
+        if not self.meta.get("id"):
+            return None
+        if not self.message_count:
+            for timestamp, role, value in self.fallback_messages:
+                self.add(timestamp, role, value)
+        if not self.cumulative and self.usage_records:
+            seen, rows = set(), []
+            for response_id, usage, timestamp in self.usage_records:
+                if response_id and response_id in seen:
+                    continue
+                if response_id:
+                    seen.add(response_id)
+                rows.append(usage)
+                self.usage_at = timestamp
+            self.tokens = {
+                key: sum(row[key] for row in rows) if all(row[key] is not None for row in rows) else None
+                for key in TOKEN_KEYS
+            }
+        parent, nickname, role = spawn_metadata(self.meta)
+        result = {
+            "id": str(self.meta["id"]), "parent": str(parent) if parent else None,
+            "session_id": self.meta.get("session_id"),
+            "name": nickname or role or ("Agent" if parent else "Orchestrator"),
+            "role": role or ("subagent" if parent else "leader"),
+            "cwd": self.meta.get("cwd") or "", "model": self.model,
+            "start": parse_time(self.meta.get("timestamp")) or self.start or mtime,
+            "last": self.last or mtime, "status": self.status,
+            "task": shorten(redact(self.task), 320),
+            "summary": shorten(redact(self.summary), 400),
+            "tool": redact(self.tool), "turn_start": self.turn_start,
+            "pending": [redact(value) for value in self.pending.values()][-5:],
+            "tokens": self.tokens, "usage_at": self.usage_at,
+            "usage_source": "cumulative" if self.cumulative else ("response records" if self.usage_records else None),
+            "limits": self.limits, "malformed": self.malformed, "path": str(path),
+            "turns": self.turns, "recent": self.recent,
+        }
+        if self.detail:
+            result["entries"] = self.entries
+        return result
+
+
+class TranscriptReader:
+    def __init__(self):
+        self.cache = {}
+
+    def read(self, path, detail=False):
+        path = Path(path)
+        key = str(path)
+        try:
+            stat = path.stat()
+            version = (stat.st_size, stat.st_mtime_ns)
+            cached = self.cache.get(key)
+            if not detail and cached and cached[0] == version:
+                return cached[1]
+            transcript = Transcript(detail)
+            with path.open("rb") as stream:
+                while stream.tell() < stat.st_size:
+                    line = stream.readline(stat.st_size - stream.tell())
+                    if not line:
+                        break
+                    try:
+                        transcript.accept(obj(json.loads(line)))
+                    except (ValueError, UnicodeError):
+                        transcript.malformed += 1
+        except OSError:
+            return None
+        result = transcript.finish(path, stat.st_mtime)
+        if result is not None and not detail:
+            self.cache[key] = (version, result)
+        return result
+
+    def prune(self, paths):
+        for path in self.cache.keys() - paths:
+            del self.cache[path]
