@@ -41,8 +41,10 @@ def read_config(path: Path) -> dict:
         data = json.loads(path.read_text())
     except FileNotFoundError:
         return {}
+    except json.JSONDecodeError as error:
+        raise ValueError(f"Invalid JSON in {path}. Back up this file and run the installer again.") from error
     if not isinstance(data, dict):
-        raise ValueError("Invalid login configuration")
+        raise ValueError(f"Invalid login configuration in {path}. Back up this file and run the installer again.")
     return data
 
 
