@@ -183,6 +183,8 @@ class RunGrouper:
             exact = [item for item in leaders if self.processes.get(item["pid"], {}).get("env", {}).get("OMX_SESSION_ID") == session]
             if exact:
                 return exact[0] if len(exact) == 1 else None
+            # A different explicit session ID is not a match by workspace alone.
+            leaders = [item for item in leaders if not self.processes.get(item["pid"], {}).get("env", {}).get("OMX_SESSION_ID")]
         if leader_cwd:
             exact = [item for item in leaders if item.get("cwd") == leader_cwd]
             return exact[0] if len(exact) == 1 else None
@@ -228,6 +230,9 @@ class RunGrouper:
                 self.process_groups[process_id] = key
         if linked_root:
             self.mark(group, "team leader ownership")
+            worker_launcher = self.omx_pid(agent)
+            if worker_launcher and worker_launcher != pid:
+                self.process_groups.setdefault(worker_launcher, key)
 
     def add_live_processes(self, omx):
         for process in omx:
