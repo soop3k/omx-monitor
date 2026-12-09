@@ -2,7 +2,8 @@ import json
 import unittest
 
 from monitor.activity import Activity, classify
-from monitor.service import RunGrouper, link_delegations
+from monitor.service import RunGrouper, link_delegations, resolve_agent_status
+from monitor.transcript import Transcript
 
 
 class ActivityTest(unittest.TestCase):
@@ -24,6 +25,29 @@ class ActivityTest(unittest.TestCase):
         self.assertEqual(classify("exec_command", json.dumps({"cmd": "cat backend/api.py"}))["kind"], "inspect")
         self.assertEqual(classify("exec_command", json.dumps({"cmd": "sed -i s/a/b/ backend/api.py"}))["kind"], "possible_edit")
 
+    def test_stale_worker_not_active_even_when_root_running(self):
+        agent = {
+            "status": "working", "last": 100, "pid": 42,
+            "progress": {"activity": {"current": [{"kind": "command"}]}},
+        }
+        self.assertEqual(resolve_agent_status(agent, True, 101)[0], "working")
+        self.assertEqual(resolve_agent_status(agent, True, 100 + 34 * 3600)[0], "stale")
+        self.assertEqual(resolve_agent_status({**agent, "pid": None}, False, 101)[0], "offline")
+        self.assertEqual(resolve_agent_status({**agent, "team_status": "running"}, True, 1000)[0], "stale")
+        self.assertEqual(resolve_agent_status({**agent, "status": "idle", "pid": None}, True, 1000)[0], "stale")
+
+    def test_completed_turn_clears_pending_tools(self):
+        transcript = Transcript()
+        timestamp = "2026-12-09T12:00:00Z"
+        transcript.event(timestamp, {"type": "task_started"})
+        transcript.response(timestamp, {"type": "function_call", "name": "wait", "call_id": "c", "arguments": "{}"})
+        self.assertTrue(transcript.pending)
+        transcript.event(timestamp, {"type": "task_complete"})
+        self.assertEqual(transcript.status, "idle")
+        self.assertFalse(transcript.pending)
+        self.assertFalse(transcript.activity.snapshot()["current"])
+        self.assertIsNone(transcript.turn_start)
+
     def test_wait_and_delegation(self):
         activity = Activity()
         activity.begin("spawn_agent", json.dumps({"agent_type": "executor", "message": "Build API"}), "spawn", "2026-12-09T12:00:00Z")
@@ -36,7 +60,7 @@ class ActivityTest(unittest.TestCase):
         grouper = RunGrouper(agents, {}, False)
         for agent in agents.values():
             grouper.add_agent(agent)
-        groups = grouper.finish()
+        groups = grouper.finish(now=12)
         self.assertEqual(len(groups), 1)
         self.assertEqual(groups[0]["agents"][0]["display_status"], "waiting")
         self.assertEqual(groups[0]["agents"][1]["display_status"], "unknown")
