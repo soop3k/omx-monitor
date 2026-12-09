@@ -289,19 +289,11 @@ function liveCard(agent, byId) {
   const parent = parentLabel(agent, byId);
   if (parent) card.append(node("small", "parent-label", parent));
   card.append(agentBrief(agent));
-  const actions = agent.progress?.activity?.timeline || [];
-  const recent = actions.filter(action => action.command || action.files?.length || !["command", "tool"].includes(action.kind)).slice(-3).reverse();
-  if (recent.length) {
-    const list = node("div", "live-timeline");
-    for (const action of recent) {
-      const row = node("div", "live-event");
-      const stamp = activity.timestamp(action.time);
-      const time = stamp ? new Date(stamp * 1000).toLocaleTimeString("pl-PL") : "—";
-      row.append(node("small", "", time), node("span", "", activity.actionSummary(action, action.outcome !== "requested")));
-      list.append(row);
-    }
-    card.append(list);
-  }
+  const steps = agent.progress?.plan || [];
+  const completed = steps.filter(step => step.status === "completed").length;
+  if (steps.length) card.append(node("small", "muted", "Plan: " + completed + "/" + steps.length + " etapów zakończonych"));
+  if (agent.brief) card.append(node("small", "muted", "Podsumowanie AI · " + formatDate(agent.brief.time)));
+  else if (agent.brief_pending) card.append(node("small", "muted", "Podsumowanie AI jeszcze niedostępne"));
   const footer = node("div", "compact-footer");
   const last = activity.timestamp(agent.last);
   const events = activity.recentActions(agent).length;
