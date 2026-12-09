@@ -109,6 +109,11 @@ def processes(previous, elapsed):
         old = previous.get(key)
         row["cpu"] = round(max(0, row["ticks"] - old) / CLOCK_TICKS / elapsed * 100, 1) if old is not None and elapsed > 0 else None
         row["can_stop"] = can_stop_process(row, protected)
+        if row["uid"] == os.getuid():
+            try:
+                row["cwd"] = os.readlink(path / "cwd")
+            except OSError:
+                pass
         rows.append(row)
     ticks = {(row["pid"], row["start"]): row["ticks"] for row in rows}
     return sorted(rows, key=lambda row: row["rss"], reverse=True)[:100], ticks
@@ -124,10 +129,18 @@ def docker_rows(output):
     return [json.loads(line) for line in output.splitlines() if line.strip()]
 
 
+def compose_project(labels):
+    for label in labels.split(","):
+        key, _, value = label.partition("=")
+        if key == "com.docker.compose.project":
+            return value
+    return None
+
+
 def docker_snapshot():
     try:
         running = docker_rows(docker_command("ps", "--no-trunc", "--format", "{{json .}}"))
-    except (OSError, subprocess.SubprocessError, ValueError) as error:
+    except (OSError, subprocess.SubprocessError, ValueError):
         return {"available": False, "error": "Docker niedostępny dla użytkownika usługi.", "rows": [], "count": None}
 
     usage = {}
@@ -149,7 +162,7 @@ def docker_snapshot():
             "status": container.get("Status"), "cpu": stat.get("CPUPerc"),
             "memory": stat.get("MemUsage"), "memory_percent": stat.get("MemPerc"),
             "pids": stat.get("PIDs"),
-            "project": container.get("Labels", "").split("com.docker.compose.project=", 1)[-1].split(",", 1)[0] if "com.docker.compose.project=" in container.get("Labels", "") else None,
+            "project": compose_project(container.get("Labels", "")),
             "can_stop": True,
         })
     return {"available": True, "count": len(rows), "rows": rows, "error": warning}
