@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+from .activity import Activity
 from .common import number, obj, parse_time, redact, shorten, text
 
 TOKEN_KEYS = (
@@ -54,6 +55,7 @@ class Transcript:
         self.tools_started = self.tools_finished = 0
         self.last_result = self.last_error = ""
         self.updates = []
+        self.activity = Activity()
 
     def add(self, timestamp, kind, value):
         value = redact(value)
@@ -114,6 +116,7 @@ class Transcript:
             argument = text(payload.get("arguments") or payload.get("input") or payload.get("action") or "")
             self.tool = f"{name}: {shorten(argument, 180)}"
             call_id = payload.get("call_id") or payload.get("id")
+            self.activity.begin(name, argument, call_id, timestamp)
             if call_id:
                 self.pending[call_id] = self.tool
             self.add(timestamp, "tool_call", f"{name}\n{argument}")
@@ -121,6 +124,7 @@ class Transcript:
             self.tools_finished += 1
             call = self.pending.pop(payload.get("call_id"), None)
             output = text(payload.get("output") or payload.get("content"))
+            self.activity.complete(payload.get("call_id"), output, timestamp)
             self.last_result = shorten(redact((call + " → " if call else "") + output), 600)
             self.add(timestamp, "tool_output", output)
 
@@ -186,6 +190,7 @@ class Transcript:
                 "tools_started": self.tools_started, "tools_finished": self.tools_finished,
                 "last_result": self.last_result, "last_error": self.last_error,
                 "updates": self.updates,
+                "activity": self.activity.snapshot(),
             },
         }
         if self.detail:
