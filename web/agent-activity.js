@@ -80,6 +80,8 @@ const AgentActivity = (() => {
     const current = activity?.current || [];
     const recent = activity?.last;
     const currentStatus = status(agent);
+    if (currentStatus === "stale") return "Brak aktualnej aktywności – ostatni stan niepotwierdzony";
+    if (currentStatus === "offline") return "Brak uruchomionego procesu";
     if (currentStatus === "waiting") return "Oczekuje na wynik subagentów";
     if (currentStatus === "idle") return "Oczekuje na kolejne polecenie";
     if (currentStatus === "blocked") return compact(agent.progress?.last_error || "Zadanie zablokowane", 150);
