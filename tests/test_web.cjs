@@ -58,3 +58,8 @@ test("goal and meaningful activity remain visible despite opaque exec", () => {
   assert.equal(activity.summary(agent), "Checking API contract before running integration tests");
   assert.equal(activity.summary({display_status: "working", progress: {activity: {current: [{kind: "command"}]}}}), "Brak szczegółów bieżącej operacji w logu.");
 });
+
+test("implementation owner instructions become a concise goal", () => {
+  assert.equal(activity.goal({task: "You are the implementation owner for OpenSpec mvp-1a-first-market-import task 3.1 only. Work directly in /home/soop3k/work/tr-ai-ding."}), "Implementacja: OpenSpec mvp-1a-first-market-import task 3.1");
+  assert.equal(activity.actionSummary({kind: "cleanup", label: "Usuwa pliki lub katalogi", files: ["/tmp/test-output"], command: "rm -rf /tmp/test-output"}), "Usuwa pliki lub katalogi: test-output");
+});
