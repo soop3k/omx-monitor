@@ -7,6 +7,7 @@ from pathlib import Path
 from .discovery import discover, process_scan, runtime_key, team_workers
 from .transcript import TranscriptReader
 from .brief import Briefs
+from .token_usage import session_token_usage
 from .reply import ReplyError, reply_reason, send_reply, validate_message
 
 
@@ -145,6 +146,8 @@ class RunGrouper:
         self.include_codex = include_codex
         self.groups = {}
         self.process_groups = {}
+        self.session_roots = {}
+        self.identities = {}
 
     def root_agent(self, agent):
         seen = set()
@@ -200,7 +203,7 @@ class RunGrouper:
                 return exact[0]
         return self.process_owner(agent.get("pid"))
 
-    def add_agent(self, agent):
+    def identity(self, agent):
         root = self.root_agent(agent)
         linked_root = self.team_owner(root) or self.team_owner(agent)
         if linked_root:
@@ -222,7 +225,32 @@ class RunGrouper:
             key, evidence = f"thread:{root['id']}", "Codex (not verified OMX)"
         else:
             return
+        return key, root, linked_root, pid, title, evidence
+
+    def prepare_sessions(self):
+        """One Codex home may contain multiple unrelated root conversations."""
+        for agent in self.agents.values():
+            identity = self.identity(agent)
+            if identity is None:
+                continue
+            self.identities[agent["id"]] = identity
+            key, root, *_ = identity
+            self.session_roots.setdefault(key, set()).add(root["id"])
+
+    def add_agent(self, agent):
+        if not self.identities:
+            self.prepare_sessions()
+        identity = self.identities.get(agent["id"])
+        if identity is None:
+            return
+        base, root, linked_root, pid, title, evidence = identity
+        # Preserve the old ID for a unique root; split when the home/PID
+        # contains independent threads. Explicit parent/team links still group.
+        key = base
+        if len(self.session_roots[base]) > 1:
+            key = f"{base}:thread:{root['id']}"
         group = self.group(key, title, root["cwd"], root["home"])
+        group["root_thread_id"] = root["id"]
         group["agents"].append(agent)
         self.mark(group, evidence, pid)
         for process_id in (agent.get("pid"), root.get("pid")):
@@ -251,14 +279,15 @@ class RunGrouper:
                     continue
             linked = any(
                 pid in group["pids"] or any(
-                    child.get("omx_parent") == pid and runtime_key(child["home"]) == group["id"]
+                    child.get("omx_parent") == pid and self.process_groups.get(child["pid"]) == group["id"]
                     for child in self.processes.values() if child.get("codex")
                 )
                 for group in self.groups.values()
             )
             if linked:
                 continue
-            key = runtime_key(process["home"]) or f"pid:{pid}"
+            base = runtime_key(process["home"]) or f"pid:{pid}"
+            key = f"{base}:unmapped:{pid}" if base in self.session_roots else base
             group = self.group(key, Path(process["cwd"]).name or "OMX", process["cwd"], process["home"])
             self.mark(group, "live OMX process", pid)
 
@@ -270,8 +299,9 @@ class RunGrouper:
             if mapped in self.groups:
                 self.mark(self.groups[mapped], "live Codex process", process["pid"])
                 continue
-            key = runtime_key(process["home"])
-            if key:
+            base = runtime_key(process["home"])
+            if base:
+                key = f"{base}:unmapped:{process['pid']}" if base in self.session_roots else base
                 group = self.group(
                     key, Path(process["cwd"]).name or Path(process["home"]).name,
                     process["cwd"], process["home"],
@@ -308,6 +338,7 @@ class RunGrouper:
         for group in self.groups.values():
             group["active"] = bool(group["pids"] or any(agent.get("pid") for agent in group["agents"]))
             group["last"] = max((agent.get("last") or 0 for agent in group["agents"]), default=0)
+            group["token_usage"] = session_token_usage(group["agents"])
             for agent in group["agents"]:
                 status, source = resolve_agent_status(agent, group["active"], now)
                 agent.update(display_status=status, status_source=source)
