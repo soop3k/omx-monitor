@@ -43,7 +43,7 @@ For a fresh installation, configure login and the boot-time service together wit
 bash scripts/install-service.sh "$HOME/work" 8765 https://omx.example.com
 ```
 
-The installer prompts for the admin password once; subsequent service restarts load the saved configuration without prompting.
+On first install the script prompts for the HTTPS URL if omitted and the admin password once. Running the installer again reuses the saved password hash, even if the public domain changes. Service starts, VPS reboots and git pull do not reset credentials. The previous IP-only configuration is migrated to password authentication on the first new installation.
 
 For Caddy on the same host, with no IP restrictions:
 
@@ -53,7 +53,7 @@ omx.example.com {
 }
 ```
 
-Replace the example domain. The password is prompted interactively and stored as a salted hash in ~/.config/omx-monitor/access.json (0600). Once configured, authentication is required on localhost as well.
+To change the password intentionally, run `python3 -m monitor.access https://omx.example.com --username admin` and restart the service. Replace the example domain. The password is prompted interactively and stored as a salted hash in ~/.config/omx-monitor/access.json (0600). Once configured, authentication is required on localhost as well.
 
 Configure your existing HTTPS reverse proxy to point to http://127.0.0.1:8765 and preserve the original Host. For example, inside an existing Nginx HTTPS server block with a valid TLS certificate:
 
