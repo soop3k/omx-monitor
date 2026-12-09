@@ -62,9 +62,11 @@ Open Details, enter a one-line message, and confirm Send. The server rescans the
 
 Summaries are extracted from logs: last instruction, agent updates, tool calls without recorded results, last result, recorded error, counts and recent activity. They are evidence-based excerpts, not LLM-written summaries. No additional tokens are spent by monitoring.
 
+The agent list ranks working agents first by recorded recent tool activity and last update. A live panel automatically appears for each working agent and waiting orchestrator in the selected session. Short summaries are derived from recorded actions and recent messages; Details retains the full log.
+
 ## VPS resources
 
-Open the VPS tab for RAM, CPU, swap, disk, OOM kill count, running Docker containers and the top 100 processes by RSS. Host metrics are sampled every five seconds; Docker is collected independently. The 30-minute chart is kept in memory and resets when the monitor restarts. Stop sends SIGTERM or runs docker stop; Kill sends SIGKILL or runs docker kill. Both require browser confirmation. Only processes owned by the monitor's Linux user can be signalled; the monitor, its ancestors and key system process names are protected. Process signalling requires Linux pidfd support. Docker controls require existing permission to use Docker; the installer does not grant Docker or sudo privileges. Docker stop does not delete containers or volumes, but can interrupt workloads.
+Open the VPS tab for RAM, CPU, swap, disk, OOM kill count, running Docker containers and the top 100 processes by RSS. Containers are grouped by Docker Compose project, sorted by measured RAM, with collapsible groups and totals. Missing measurements are indicated rather than counted as zero. Host metrics are sampled every five seconds; Docker is collected independently. The 30-minute chart is kept in memory and resets when the monitor restarts. Stop sends SIGTERM or runs docker stop; Kill sends SIGKILL or runs docker kill. Both require browser confirmation. Only processes owned by the monitor's Linux user can be signalled; the monitor, its ancestors and key system process names are protected. Process signalling requires Linux pidfd support. Docker controls require existing permission to use Docker; the installer does not grant Docker or sudo privileges. Docker stop does not delete containers or volumes, but can interrupt workloads.
 
 Check Docker access as the service user with `docker ps`. If Docker is inaccessible, the rest of the dashboard remains usable. A stopped service may be restarted by its supervisor or by subsequent orchestration. If the VPS becomes completely unresponsive, this same-host dashboard also becomes unavailable.
 
@@ -91,6 +93,7 @@ Loopback binding by default. Local access without a configured password is only 
 python3 -m unittest discover -s tests -v
 node --check web/app.js
 node --check web/vps.js
+node --test tests/test_web.cjs
 bash -n scripts/install-service.sh
 ```
 
