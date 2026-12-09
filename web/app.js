@@ -100,7 +100,7 @@ function selectAgent(agentId) {
 // Sidebar and session summary
 function renderRuns() {
   const visible = state.snapshot.runs.filter(run =>
-    ($("history").checked || run.active) &&
+    run.active &&
     matches($("run-search").value, run.title, run.cwd, run.id)
   );
   if (!visible.some(run => run.id === state.runId)) {
@@ -117,7 +117,7 @@ function renderRuns() {
       node("small", "", run.agents.length + " agentów · " + (run.active ? "proces wykryty" : "historia")));
     return item;
   }));
-  if (!visible.length) $("runs").append(empty("Brak instancji. Sprawdź ścieżki skanowania."));
+  if (!visible.length) $("runs").append(empty("Brak aktywnych sesji OMX."));
   $("scan-info").textContent = "Homes: " + (state.snapshot.homes || []).length +
     " · historia: " + (state.snapshot.days ?? "—") + " dni";
   $("warnings").replaceChildren(...(state.snapshot.warnings || []).map(
@@ -495,7 +495,6 @@ $("tail").onclick = () => { state.tail = true; fetchDetails(true); };
 $("filter").onchange = renderDetail;
 $("run-search").oninput = render;
 $("agent-search").oninput = render;
-$("history").onchange = render;
 $("refresh").onclick = refresh;
 $("pause").onclick = () => {
   state.paused = !state.paused;
