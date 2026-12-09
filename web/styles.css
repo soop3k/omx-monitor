@@ -124,3 +124,27 @@ main { min-width: 0; padding: 22px; }
 .file-box > strong { color: var(--muted); font-size: 11px; }
 .file-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding-top: 5px; }
 .file-row code { color: var(--accent); font-size: 12px; overflow-wrap: anywhere; }
+
+/* VPS resources */
+.tabs { display: flex; gap: 6px; }
+.tabs button[aria-pressed="true"] { border-color: var(--accent); background: #253d61; }
+.vps-metrics { grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); }
+.metric progress { width: 100%; height: 7px; margin-top: 9px; accent-color: var(--green); }
+.metric progress.warn { accent-color: var(--amber); }
+.metric progress.critical { accent-color: var(--red); }
+.resource-panel { border: 1px solid var(--line); background: var(--panel); border-radius: 10px; padding: 14px; margin: 14px 0; }
+.resource-table-wrap { overflow-x: auto; margin-top: 10px; }
+.resource-table { width: 100%; border-collapse: collapse; text-align: left; font-variant-numeric: tabular-nums; }
+.resource-table td, .resource-table th { padding: 9px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.resource-table th { color: var(--muted); font-size: 11px; }
+.resource-actions { display: flex; gap: 5px; }
+.resource-actions button { padding: 4px 8px; font-size: 12px; }
+.danger-button { color: var(--red); border-color: #7e414b; }
+#vps-chart svg { display: block; width: 100%; max-height: 220px; }
+.chart-grid { stroke: var(--line); stroke-width: .7; }
+.chart-axis { fill: var(--muted); font-size: 8px; }
+.chart-memory, .chart-cpu { fill: none; stroke-width: 1.8; }
+.chart-memory { stroke: var(--amber); }
+.chart-cpu { stroke: var(--accent); }
+.legend-ram { color: var(--amber); }
+.legend-cpu { color: var(--accent); }
