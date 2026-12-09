@@ -1,0 +1,41 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const activity = require("../web/agent-activity.js");
+const docker = require("../web/docker-groups.js");
+
+test("working agents first, then most recently active", () => {
+  const agent = (id, status, times) => ({
+    id, name: id, display_status: status, last: Math.max(...times, 0),
+    progress: {activity: {timeline: times.map(time => ({time}))}},
+  });
+  const list = [agent("waiting", "waiting", [99, 98, 97]), agent("slow", "working", [90]),
+    agent("fast", "working", [99, 95]), agent("done", "done", [100])];
+  assert.deepEqual(activity.sorted(list, 100).map(row => row.id), ["fast", "slow", "waiting", "done"]);
+});
+
+test("short agent summary includes file and waiting state", () => {
+  const agent = {display_status: "working", progress: {activity: {current: [{kind: "edit", files: ["src/main.py"]}]}}};
+  assert.equal(activity.summary(agent), "Edytuje: main.py");
+  assert.equal(activity.summary({...agent, display_status: "waiting"}), "Oczekuje na wynik subagentów");
+  assert.ok(activity.compact("x".repeat(300), 150).length <= 150);
+});
+
+test("group and sort Compose containers by measured memory", () => {
+  const rows = [
+    {name: "a", project: "one", memory: "512MiB / 4GiB", cpu: "10%"},
+    {name: "b", project: "one", memory: "1GiB / 4GiB", cpu: "20%"},
+    {name: "c", project: "two", memory: "256MiB / 4GiB", cpu: "5%"},
+    {name: "d", memory: null, cpu: null},
+    {name: "e", project: "one", memory: null, cpu: null},
+  ];
+  const groups = docker.group(rows);
+  assert.deepEqual(groups.map(group => group.project), ["one", "two", null]);
+  assert.equal(groups[0].memory.value, 1536 * 1024 ** 2);
+  assert.equal(groups[0].memory.known, 2);
+  assert.equal(groups[0].cpu.value, 30);
+  assert.deepEqual(groups[0].rows.map(row => row.name), ["b", "a", "e"]);
+  assert.equal(groups[2].memory.value, null);
+  assert.equal(docker.memoryBytes("1.5GB / 8GB"), 1500000000);
+});
