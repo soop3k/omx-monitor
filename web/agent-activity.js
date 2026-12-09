@@ -73,7 +73,7 @@ const AgentActivity = (() => {
       ? action.label : labels[action.kind] || action.label || "Operacja";
     const command = /\btools\.(?:exec_command|shell|exec)\s*\(/.test(action.command || "") ? "" : compact(action.command, 75);
     const detail = ["test", "command", "inspect", "possible_edit"].includes(action.kind)
-      ? [subject, command && !command.includes(subject || "\\0") ? command : ""].filter(Boolean).join(" · ")
+      ? (subject || command)
       : subject;
     const outcome = action.outcome === "error" ? " · błąd" : "";
     return compact(label + (detail ? ": " + detail : "") + outcome, 150);
