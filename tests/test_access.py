@@ -3,7 +3,6 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 from monitor.access import Access, derive, preserve_login, save_config, validate_origin
 from monitor.reply import ReplyError, reply_reason, validate_message
@@ -33,26 +32,6 @@ class AccessTest(unittest.TestCase):
             headers["X-Forwarded-Proto"] = "http"
             self.assertIsNone(access.expected_origin(headers))
 
-    def test_passwordless_allowlist(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "access.json"
-            path.write_text(json.dumps({
-                "origin": "https://omx.example.com", "mode": "ip",
-                "allowed_ips": ["203.0.113.10/32"],
-            }))
-            access = Access(path)
-            headers = {"Host": "omx.example.com", "X-Forwarded-Proto": "https"}
-            self.assertFalse(access.authenticated(headers))
-            headers["X-OMX-Client-IP"] = "203.0.113.11"
-            self.assertFalse(access.authenticated(headers))
-            headers["X-OMX-Client-IP"] = "203.0.113.10"
-            self.assertTrue(access.authenticated(headers))
-            headers["Origin"] = "https://omx.example.com"
-            self.assertTrue(access.can_post(headers))
-            headers["X-Forwarded-Proto"] = "http"
-            self.assertFalse(access.authenticated(headers))
-            self.assertTrue(access.authenticated({"Host": "localhost:8765"}))
-
     def test_reinstall_preserves_credentials(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "access.json"
@@ -73,14 +52,15 @@ class AccessTest(unittest.TestCase):
             self.assertEqual(Access(path).origin, "https://new.example.com")
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
-    def test_legacy_ip_requires_password_setup(self):
+    def test_incomplete_configuration_requires_password_setup(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "access.json"
             save_config({
-                "origin": "https://omx.example.com", "mode": "ip",
-                "allowed_ips": ["203.0.113.10"],
+                "origin": "https://omx.example.com",
             }, path)
             self.assertFalse(preserve_login(path=path))
+            with self.assertRaises(ValueError):
+                Access(path)
 
     def test_origin_validation(self):
         with self.assertRaises(ValueError):
