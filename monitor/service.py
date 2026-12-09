@@ -144,6 +144,7 @@ class RunGrouper:
         self.processes = processes
         self.include_codex = include_codex
         self.groups = {}
+        self.process_groups = {}
 
     def root_agent(self, agent):
         seen = set()
@@ -168,15 +169,45 @@ class RunGrouper:
         if pid and pid not in group["pids"]:
             group["pids"].append(pid)
 
+    def process_owner(self, pid):
+        """Resolve a worker to a unique leader; never merge independent runs by cwd alone."""
+        process = self.processes.get(pid, {})
+        env = process.get("env", {})
+        session = env.get("OMX_SESSION_ID")
+        leader_cwd = env.get("OMX_TEAM_LEADER_CWD")
+        if not env.get("OMX_TEAM_WORKER"):
+            return None
+        leaders = [item for item in self.agents.values() if item.get("pid") and not item.get("parent") and not item.get("team")
+                   and not self.processes.get(item["pid"], {}).get("env", {}).get("OMX_TEAM_WORKER")]
+        if session:
+            exact = [item for item in leaders if self.processes.get(item["pid"], {}).get("env", {}).get("OMX_SESSION_ID") == session]
+            if exact:
+                return exact[0] if len(exact) == 1 else None
+        if leader_cwd:
+            exact = [item for item in leaders if item.get("cwd") == leader_cwd]
+            return exact[0] if len(exact) == 1 else None
+        return None
+
+    def team_owner(self, agent):
+        session = agent.get("team_session")
+        if session:
+            exact = [item for item in self.agents.values() if not item.get("parent") and item.get("id") != agent.get("id")
+                     and (item["id"] == str(session) or (item.get("pid") and self.processes.get(item["pid"], {}).get("env", {}).get("OMX_SESSION_ID") == session))
+                     and not item.get("team") and not self.processes.get(item.get("pid"), {}).get("env", {}).get("OMX_TEAM_WORKER")]
+            if len(exact) == 1:
+                return exact[0]
+        return self.process_owner(agent.get("pid"))
+
     def add_agent(self, agent):
         root = self.root_agent(agent)
-        key = runtime_key(root["home"]) or runtime_key(agent["home"])
-        pid = self.omx_pid(root) or self.omx_pid(agent)
-        linked_root = self.agents.get(str(agent.get("team_session"))) if agent.get("team_session") else None
+        linked_root = self.team_owner(root) or self.team_owner(agent)
         if linked_root:
             root = self.root_agent(linked_root)
-            key = runtime_key(root["home"]) or key
-            pid = self.omx_pid(root) or pid
+        key = runtime_key(root["home"])
+        pid = self.omx_pid(root)
+        if not linked_root:
+            key = key or runtime_key(agent["home"])
+            pid = pid or self.omx_pid(agent)
         title = Path(root["cwd"]).name or Path(root["home"]).name or "OMX"
         if key:
             evidence = "isolated OMX CODEX_HOME"
@@ -192,10 +223,27 @@ class RunGrouper:
         group = self.group(key, title, root["cwd"], root["home"])
         group["agents"].append(agent)
         self.mark(group, evidence, pid)
+        for process_id in (agent.get("pid"), root.get("pid")):
+            if process_id:
+                self.process_groups[process_id] = key
+        if linked_root:
+            self.mark(group, "team leader ownership")
 
     def add_live_processes(self, omx):
         for process in omx:
             pid = process["pid"]
+            owner = self.process_owner(pid)
+            owner_key = self.process_groups.get(owner["pid"]) if owner else None
+            mapped = self.process_groups.get(pid) or owner_key
+            if mapped in self.groups:
+                self.mark(self.groups[mapped], "live team/OMX process", pid)
+                continue
+            outer = process.get("omx_parent")
+            if outer:
+                outer_groups = [group for group in self.groups.values() if outer in group["pids"]]
+                if len(outer_groups) == 1:
+                    self.mark(outer_groups[0], "nested OMX process", pid)
+                    continue
             linked = any(
                 pid in group["pids"] or any(
                     child.get("omx_parent") == pid and runtime_key(child["home"]) == group["id"]
@@ -212,6 +260,11 @@ class RunGrouper:
         for process in self.processes.values():
             if not process.get("codex"):
                 continue
+            owner = self.process_owner(process["pid"])
+            mapped = self.process_groups.get(process["pid"]) or (self.process_groups.get(owner["pid"]) if owner else None)
+            if mapped in self.groups:
+                self.mark(self.groups[mapped], "live Codex process", process["pid"])
+                continue
             key = runtime_key(process["home"])
             if key:
                 group = self.group(
@@ -221,7 +274,9 @@ class RunGrouper:
                 self.mark(group, "live Codex in OMX home", process["pid"])
 
     def add_unmapped_worker(self, worker):
-        possible = [
+        owner = self.team_owner({"team_session": worker.get("team_session")})
+        owner_key = self.process_groups.get(owner.get("pid")) if owner else None
+        possible = [self.groups[owner_key]] if owner_key in self.groups else [
             group for group in self.groups.values()
             if group["cwd"] == worker["cwd"] and group["pids"]
         ]
