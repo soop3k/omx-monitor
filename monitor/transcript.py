@@ -98,13 +98,20 @@ class Transcript:
             self.turn_start = parse_time(timestamp)
         elif kind in {"task_complete", "turn_completed"}:
             self.status = "idle"
+            self.finish_turn()
         elif kind in {"turn_aborted", "task_failed", "error"}:
             self.status = "interrupted" if kind == "turn_aborted" else "error"
+            self.finish_turn()
             self.last_error = shorten(redact(text(payload.get("message") or kind)), 400)
             self.add(timestamp, "event", text(payload.get("message") or kind))
         elif kind in {"user_message", "agent_message"}:
             role = "user" if kind == "user_message" else "assistant"
             self.message(timestamp, role, text(payload.get("message")), recorded=False)
+
+    def finish_turn(self):
+        self.pending.clear()
+        self.activity.pending.clear()
+        self.turn_start = None
 
     def response(self, timestamp, payload):
         kind = payload.get("type")
