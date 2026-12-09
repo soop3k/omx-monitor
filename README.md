@@ -58,11 +58,11 @@ For local development: `python3 server.py --root ~/work`. Use `python3 server.py
 
 ## Conversation replies and summaries
 
-Open Details, enter a one-line message, and confirm Send. The server rescans the actual session and checks the live foreground process, open transcript, tmux socket, panel ID and TTY. It sends a bracketed paste followed by Enter to a uniquely mapped idle Codex pane. Delivery is a terminal action, not an API acknowledgment. Do not use it while another person is typing, while the terminal is on an approval screen or when a different native thread is selected in the Codex UI. Native subagents without their own independent pane, busy or ambiguous sessions and approval prompts are not supported. Never retry a partially failed send blindly.
+Open Details, enter a one-line message, and confirm Send. The server rescans the actual session and checks the live foreground process, open transcript, tmux socket, panel ID and TTY. It sends a bracketed paste followed by Enter to a uniquely mapped idle Codex pane. Delivery is a terminal action, not an API acknowledgment. Do not use it while another person is typing, while the terminal is on an approval screen or when a different native thread is selected in the Codex UI. Messages addressed to native subagents are sent as explicit forwarding instructions to their idle Orchestrator, not directly to the subagent. Delivery depends on the Orchestrator. Busy or ambiguous sessions and approval prompts are not supported. The actual TTY is matched against same-user tmux sockets; other terminal multiplexers are not supported. Never retry a partially failed send blindly.
 
 Summaries are extracted from logs: last instruction, agent updates, tool calls without recorded results, last result, recorded error, counts and recent activity. They are evidence-based excerpts, not LLM-written summaries. No additional tokens are spent by monitoring.
 
-The agent list ranks working agents first by recorded recent tool activity and last update. A live panel automatically appears for each working agent and waiting orchestrator in the selected session. Short summaries are derived from recorded actions and recent messages; Details retains the full log.
+The sidebar lists running OMX sessions only. The agent list ranks working agents first by recorded recent tool activity and last update. A live panel automatically appears for each working agent and waiting orchestrator in the selected session. Short summaries include extracted shell commands and relevant filenames when recorded, falling back to task context if arguments are absent; Details retains the full log.
 
 ## VPS resources
 
