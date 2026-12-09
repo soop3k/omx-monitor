@@ -80,7 +80,10 @@ const AgentActivity = (() => {
   }
 
   function goal(agent) {
+    if (agent.brief?.goal) return compact(agent.brief.goal, 220);
+    if (agent.task_description) return compact(agent.task_description, 220);
     const raw = String(agent.delegated_task || agent.task || "").trim();
+    if (/^<(?:skill|skills|environment_context|system-reminder)\b/i.test(raw)) return "Brak rzeczywistego celu w logu.";
     const ownership = /^You are the implementation owner for (.+?) only\./i.exec(raw);
     if (ownership) return compact("Implementacja: " + ownership[1], 200);
     const withoutEnvironment = raw.replace(/\s+(?:Work directly in|You are not alone;|You are not alone\.).*$/is, "");
@@ -95,6 +98,23 @@ const AgentActivity = (() => {
   function latestUpdate(agent) {
     const update = agent.progress?.updates?.at(-1);
     return compact(update?.text || agent.summary, 240);
+  }
+
+  function phaseSummary(action) {
+    const phases = {
+      edit: "Implementacja lub modyfikacja rozwiązania.",
+      possible_edit: "Wprowadzanie zmian w rozwiązaniu.",
+      inspect: "Analiza istniejącej implementacji i jej stanu.",
+      test: "Weryfikacja poprawności rozwiązania za pomocą testów.",
+      cleanup: "Porządkowanie środowiska roboczego.",
+      docker: "Obsługa środowiska uruchomieniowego.",
+      build: "Przygotowanie artefaktów do uruchomienia.",
+      delegate: "Rozdzielanie pracy pomiędzy agentów.",
+      coordinate: "Koordynacja realizacji zadań.",
+      plan: "Planowanie kolejnych etapów realizacji.",
+      wait: "Oczekiwanie na rezultaty pracy.",
+    };
+    return phases[action.kind] || "Brak szczegółowego opisu etapu w logu.";
   }
 
   function summary(agent) {
@@ -114,19 +134,23 @@ const AgentActivity = (() => {
     const lastSpecific = [...(activity?.timeline || [])].reverse().find(specific) || (specific(recent) ? recent : null);
 
     if (active(agent)) {
+      if (agent.brief?.current) return compact(agent.brief.current, 240);
+      const step = agent.progress?.plan?.find(item => item.status === "in_progress");
+      if (step?.step) return compact(step.step, 240);
+      if (update && !/\btools\.\w+\s*\(|^\s*(?:const|let|var)\s+\w+\s*=/.test(update)) return update;
       if (pending && (!recent || timestamp(pending.time) >= timestamp(recent.time))) {
-        return actionSummary(pending);
+        return phaseSummary(pending);
       }
       if (latest && update && (!lastSpecific || timestamp(latest.time) >= timestamp(lastSpecific.time))) {
         return update;
       }
       if (lastSpecific) {
-        return "Ostatnio: " + actionSummary(lastSpecific, lastSpecific.outcome !== "requested");
+        return "Ostatni etap: " + phaseSummary(lastSpecific);
       }
       if (update) return "Ostatni komunikat: " + update;
       return "Brak szczegółów bieżącej operacji w logu.";
     }
-    return update || (lastSpecific && "Ostatnio: " + actionSummary(lastSpecific, true)) ||
+    return update || (lastSpecific && "Ostatni etap: " + phaseSummary(lastSpecific)) ||
       "Brak zarejestrowanej aktywności";
   }
 
