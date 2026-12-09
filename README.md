@@ -1,6 +1,6 @@
 # OMX Agent Monitor
 
-Read-only dashboard for OMX and Codex on a Linux VPS. Python 3.10+, no third-party runtime dependencies. The interface refreshes every four seconds and exposes sessions, agents, recorded conversations, tool calls, durations and token counters.
+Dashboard for OMX and Codex on a Linux VPS. Python 3.10+, no third-party runtime dependencies. The interface refreshes every four seconds and exposes sessions, agents, recorded conversations, tool calls, durations and token counters. Verified idle Codex tmux panes also support explicit browser replies.
 
 ## Install on Linux
 
@@ -27,19 +27,54 @@ ssh -N -L 8765:127.0.0.1:8765 USER@VPS
 
 Manual mode: `python3 server.py --root ~/work --port 8765`. Repeat --root or --codex-home as needed. --days changes the history window (default 7); --include-codex also shows non-verified Codex threads.
 
+## Public DNS / HTTPS
+
+Do not expose port 8765 directly. Configure the public origin and a strong password as the OMX user (not root):
+
+```bash
+cd ~/work/omx-monitor
+python3 -m monitor.access https://omx.example.com --username admin
+sudo systemctl restart omx-monitor
+```
+
+Replace the example domain. The password is prompted interactively and stored as a salted hash in ~/.config/omx-monitor/access.json (0600). Once configured, authentication is required on localhost as well.
+
+Configure your existing HTTPS reverse proxy to point to http://127.0.0.1:8765 and preserve the original Host. For example, inside an existing Nginx HTTPS server block with a valid TLS certificate:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8765;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header Authorization $http_authorization;
+    proxy_read_timeout 60s;
+}
+```
+
+Validate and reload Nginx after editing. Redirect HTTP to HTTPS; never send passwords over plain public HTTP. If the proxy is in a container, its loopback is not the VPS loopback: use a host-network or otherwise secured loopback proxy. For internet access prefer an IP allowlist, VPN or an additional identity-aware proxy and rate limiting. Do not remove the application's Host checks or bind its HTTP server to all interfaces. If you have no public reverse proxy, use the SSH tunnel instead.
+
+## Conversation replies and summaries
+
+Open Details, enter a one-line message, and confirm Send. The server rescans the actual session and checks the live foreground process, open transcript, tmux socket, panel ID and TTY. It sends a bracketed paste followed by Enter to a uniquely mapped idle Codex pane. Delivery is a terminal action, not an API acknowledgment. Do not use it while another person is typing, while the terminal is on an approval screen or when a different native thread is selected in the Codex UI. Native subagents without their own independent pane, busy or ambiguous sessions and approval prompts are not supported. Never retry a partially failed send blindly.
+
+Summaries are extracted from logs: last instruction, agent updates, tool calls without recorded results, last result, recorded error, counts and recent activity. They are evidence-based excerpts, not LLM-written summaries. No additional tokens are spent by monitoring.
+
 ## Design
 
 - monitor/discovery.py: Linux processes, Codex homes and OMX team state.
 - monitor/transcript.py: JSONL parsing, recorded messages and token accounting.
 - monitor/service.py: session grouping, snapshot cache and detail lookup.
-- monitor/http.py: localhost-only HTTP API and static assets.
+- monitor/http.py: loopback HTTP API and static assets.
+- monitor/access.py: explicit HTTPS origin and authentication.
+- monitor/reply.py: conservative tmux reply delivery.
 - web/: HTML, CSS and JavaScript.
 - scripts/install-service.sh: boot-time service installation.
 - tests/: offline tests using synthetic data.
 
 ## Security and limitations
 
-Localhost only; no application authentication. Logs may contain secrets even after best-effort redaction; never expose this port to the internet or share it on an untrusted multi-user VPS. This repository contains code only, not actual logs. Session grouping and statuses are inferred from available process and log evidence, not a heartbeat. Shared Codex homes and changing OMX schemas can prevent accurate attribution. An unmapped worker remains visible without guessed token usage. Time is elapsed wall-clock time, not compute time. Token counters are not billed credits; cache and reasoning tokens are subsets. Account limits and credit balance appear only when recorded. Details are saved messages and tool results, not hidden model reasoning. Changed transcripts are reread, so very large logs may increase disk I/O.
+Loopback binding by default. Local access without a configured password is only appropriate for a trusted single-user VPS/SSH tunnel. Public origin requires explicit authentication and an HTTPS reverse proxy. Logs may contain secrets even after best-effort redaction; never expose the backend port directly to the internet or share it on an untrusted multi-user VPS. This repository contains code only, not actual logs. Session grouping and statuses are inferred from available process and log evidence, not a heartbeat. Shared Codex homes and changing OMX schemas can prevent accurate attribution. An unmapped worker remains visible without guessed token usage. Time is elapsed wall-clock time, not compute time. Token counters are not billed credits; cache and reasoning tokens are subsets. Account limits and credit balance appear only when recorded. Details are saved messages and tool results, not hidden model reasoning. Changed transcripts are reread, so very large logs may increase disk I/O.
 
 ## Development
 
