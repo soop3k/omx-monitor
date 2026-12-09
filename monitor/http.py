@@ -41,10 +41,7 @@ def handler_for(monitor, access=None):
                 self.respond({"error": "Forbidden: configure the HTTPS origin and preserve Host at the proxy."}, status=403)
                 return False
             if not access.authenticated(self.headers):
-                if access.networks:
-                    self.respond({"error": "Client IP not allowed"}, status=403)
-                else:
-                    self.respond({"error": "Authentication required"}, status=401, challenge=True)
+                self.respond({"error": "Authentication required"}, status=401, challenge=True)
                 return False
             return True
 
