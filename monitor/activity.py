@@ -84,7 +84,11 @@ def classify(name, raw):
     code = data.get("code")
     if not command and isinstance(code, str):
         command = code
+    wrapper_text = command
     command = unwrap_command(command)
+    polling = bool(re.search(r"\btools\.write_stdin\s*\(", wrapper_text)) and not WRAPPER.search(wrapper_text)
+    if polling:
+        command = ""
     patch = data.get("patch") or data.get("input") or raw
     paths = [a or b for a, b in PATCH_PATH.findall(str(patch))]
     explicit = [data[key] for key in ("path", "file_path", "filename") if isinstance(data.get(key), str)]
@@ -93,7 +97,9 @@ def classify(name, raw):
         targets = [targets]
     result = {"kind": "tool", "label": "Wywołuje " + name, "files": [], "command": "",
               "targets": [str(value) for value in targets] if isinstance(targets, list) else []}
-    if tool in {"spawn_agent", "spawn_agents", "spawn_agents_on_csv"}:
+    if polling or tool == "write_stdin":
+        result.update(kind="poll", label="Sprawdza wynik rozpoczętej operacji")
+    elif tool in {"spawn_agent", "spawn_agents", "spawn_agents_on_csv"}:
         result.update(kind="delegate", label="Deleguje zadanie do subagenta")
     elif tool in {"wait", "wait_agent", "wait_agents"}:
         result.update(kind="wait", label="Czeka na wynik subagentów")
