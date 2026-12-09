@@ -40,20 +40,34 @@
           <div class="detail-header">
             <div class="section-title"><h2 id="detail-title">Details</h2><button id="close" aria-label="Zamknij szczegóły">✕</button></div>
             <p id="detail-meta" class="muted"></p>
-            <div id="usage" class="usage"></div>
-            <div id="detail-progress" class="progress"></div>
+            <nav class="detail-tabs" aria-label="Szczegóły agenta">
+              <button type="button" data-detail-tab="overview" aria-pressed="true">Podsumowanie</button>
+              <button type="button" data-detail-tab="skills" aria-pressed="false">Used Skills</button>
+              <button type="button" data-detail-tab="tokens" aria-pressed="false">Tokeny</button>
+              <button type="button" data-detail-tab="logs" aria-pressed="false">Rozmowa / logi</button>
+            </nav>
+          </div>
+          <div class="detail-body">
+            <section id="detail-overview">
+              <div id="detail-summary"></div>
+              <details class="detail-more"><summary>Pełny postęp i ostatnie akcje</summary><div id="detail-progress" class="progress"></div></details>
+            </section>
+            <section id="detail-skills" hidden></section>
+            <section id="detail-tokens" hidden><div id="usage" class="usage"></div></section>
+            <section id="detail-logs" hidden>
             <div class="controls">
               <select id="filter" aria-label="Rodzaj zdarzeń">
-                <option value="all">Wszystko</option>
-                <option value="messages">Rozmowa</option>
+                <option value="messages" selected>Rozmowa</option>
+                <option value="all">Pełny log</option>
                 <option value="tools">Narzędzia</option>
                 <option value="event">Zdarzenia</option>
               </select>
               <button id="older">← Starsze</button><button id="newer">Nowsze →</button><button id="tail">Na żywo</button>
               <span id="page-info" class="muted"></span>
             </div>
+            <div id="chat" class="chat" tabindex="0"></div>
+            </section>
           </div>
-          <div id="chat" class="chat" tabindex="0"></div>
           <form id="reply-form" class="reply">
             <label for="reply-message">Odpowiedz agentowi</label>
             <input id="reply-message" type="text" maxlength="4000" placeholder="Wpisz wiadomość…" autocomplete="off">
