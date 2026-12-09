@@ -51,6 +51,9 @@ class Transcript:
         self.task = self.summary = self.tool = ""
         self.pending = {}
         self.turns = self.malformed = 0
+        self.tools_started = self.tools_finished = 0
+        self.last_result = self.last_error = ""
+        self.updates = []
 
     def add(self, timestamp, kind, value):
         value = redact(value)
@@ -67,6 +70,10 @@ class Transcript:
             self.task = value
         elif role == "assistant" and value:
             self.summary = value
+        if role == "assistant" and value:
+            update = {"time": timestamp, "text": shorten(redact(value), 500)}
+            if not self.updates or self.updates[-1]["text"] != update["text"]:
+                self.updates = (self.updates + [update])[-5:]
         if recorded:
             self.message_count += 1
             self.add(timestamp, role, value)
@@ -91,6 +98,7 @@ class Transcript:
             self.status = "idle"
         elif kind in {"turn_aborted", "task_failed", "error"}:
             self.status = "interrupted" if kind == "turn_aborted" else "error"
+            self.last_error = shorten(redact(text(payload.get("message") or kind)), 400)
             self.add(timestamp, "event", text(payload.get("message") or kind))
         elif kind in {"user_message", "agent_message"}:
             role = "user" if kind == "user_message" else "assistant"
@@ -101,6 +109,7 @@ class Transcript:
         if kind == "message" and payload.get("role") in {"user", "assistant", "tool"}:
             self.message(timestamp, payload["role"], text(payload.get("content")))
         elif kind in TOOL_CALLS:
+            self.tools_started += 1
             name = payload.get("name") or kind
             argument = text(payload.get("arguments") or payload.get("input") or payload.get("action") or "")
             self.tool = f"{name}: {shorten(argument, 180)}"
@@ -109,8 +118,11 @@ class Transcript:
                 self.pending[call_id] = self.tool
             self.add(timestamp, "tool_call", f"{name}\n{argument}")
         elif kind in TOOL_RESULTS:
-            self.pending.pop(payload.get("call_id"), None)
-            self.add(timestamp, "tool_output", text(payload.get("output") or payload.get("content")))
+            self.tools_finished += 1
+            call = self.pending.pop(payload.get("call_id"), None)
+            output = text(payload.get("output") or payload.get("content"))
+            self.last_result = shorten(redact((call + " → " if call else "") + output), 600)
+            self.add(timestamp, "tool_output", output)
 
     def accept(self, record):
         kind, payload = record.get("type"), obj(record.get("payload"))
@@ -170,6 +182,11 @@ class Transcript:
             "usage_source": "cumulative" if self.cumulative else ("response records" if self.usage_records else None),
             "limits": self.limits, "malformed": self.malformed, "path": str(path),
             "turns": self.turns, "recent": self.recent,
+            "progress": {
+                "tools_started": self.tools_started, "tools_finished": self.tools_finished,
+                "last_result": self.last_result, "last_error": self.last_error,
+                "updates": self.updates,
+            },
         }
         if self.detail:
             result["entries"] = self.entries
