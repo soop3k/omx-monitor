@@ -62,6 +62,15 @@ class AccessTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 Access(path)
 
+    def test_empty_configuration_reports_recovery(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "access.json"
+            path.touch()
+            with self.assertRaisesRegex(ValueError, "Back up this file"):
+                preserve_login(path=path)
+            with self.assertRaisesRegex(ValueError, "Invalid JSON"):
+                Access(path)
+
     def test_origin_validation(self):
         with self.assertRaises(ValueError):
             validate_origin("http://omx.example.com")
