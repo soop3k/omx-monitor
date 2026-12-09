@@ -4,6 +4,7 @@ import os
 import re
 import stat
 import subprocess
+import uuid
 from pathlib import Path
 
 from .discovery import process_environment, open_rollouts
@@ -18,9 +19,6 @@ def validate_message(value):
         raise ReplyError("Wpisz wiadomość (maksymalnie 4000 znaków).")
     if any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in value):
         raise ReplyError("Wiadomość musi być jednowierszowa, bez znaków sterujących.")
-    # tmux treats a standalone semicolon argument as a command separator.
-    if value.strip() == ";" or value.endswith("\\"):
-        raise ReplyError("Nieobsługiwane zakończenie wiadomości.")
     return value
 
 
@@ -82,7 +80,22 @@ def verified_target(agent):
 def send_reply(agent, message):
     message = validate_message(message)
     socket, pane = verified_target(agent)
-    # No shell, no key-name expansion, and never inject an Enter key automatically.
-    # This allows a terminal user to inspect the draft before sending it.
-    tmux_call(socket, "send-keys", "-t", pane, "-l", "--", message)
-    return {"ok": True, "message": "Tekst wpisano do panelu. Zatwierdź w terminalu, aby wysłać."}
+    buffer = "omx-monitor-" + uuid.uuid4().hex
+    try:
+        # Send text through stdin, not through tmux command parsing.
+        subprocess.run(
+            ["tmux", "-S", socket, "load-buffer", "-b", buffer, "-"],
+            input=message, text=True, capture_output=True, check=True, timeout=4,
+        )
+        verified_target(agent)
+        tmux_call(socket, "paste-buffer", "-p", "-d", "-b", buffer, "-t", pane)
+        verified_target(agent)
+        tmux_call(socket, "send-keys", "-t", pane, "Enter")
+    except (OSError, subprocess.SubprocessError, ReplyError) as error:
+        raise ReplyError("Wysyłanie przerwane. Tekst mógł trafić do panelu; sprawdź terminal przed ponowieniem.") from error
+    finally:
+        try:
+            tmux_call(socket, "delete-buffer", "-b", buffer)
+        except ReplyError:
+            pass
+    return {"ok": True, "message": "Tekst i Enter przekazano do panelu. Odpowiedź pojawi się w logu, jeśli Codex ją przyjął."}
