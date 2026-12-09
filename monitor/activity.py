@@ -1,0 +1,136 @@
+"""Classify recorded tool actions without executing or interpreting shell commands."""
+
+import json
+import re
+import shlex
+
+from .common import obj, redact, shorten
+
+PATCH_PATH = re.compile(r"^\*\*\* (?:Add|Update|Delete|Move to) File: (.+)$|^\*\*\* Move to: (.+)$", re.M)
+CODE_PATH = re.compile(r"^[\w./@+ -]+\.(?:py|js|jsx|ts|tsx|java|kt|go|rs|sql|css|html|json|ya?ml|toml|md|sh|xml|vue|svelte|rb|c|cpp|h|cs|txt|ini|cfg)$", re.I)
+
+
+def arguments(raw):
+    try:
+        return obj(json.loads(raw))
+    except (ValueError, TypeError):
+        return {}
+
+
+def unique_paths(values):
+    return list(dict.fromkeys(redact(str(value)) for value in values if value))[:20]
+
+
+def classify(name, raw):
+    data = arguments(raw)
+    command = data.get("cmd") or data.get("command") or ""
+    if isinstance(command, list):
+        command = shlex.join(map(str, command))
+    command = str(command)
+    patch = data.get("patch") or data.get("input") or raw
+    paths = [a or b for a, b in PATCH_PATH.findall(str(patch))]
+    explicit = [data[key] for key in ("path", "file_path", "filename") if isinstance(data.get(key), str)]
+    targets = data.get("ids") or data.get("agent_ids") or data.get("targets") or []
+    if isinstance(targets, str):
+        targets = [targets]
+    result = {"kind": "tool", "label": "Wywołuje " + name, "files": [], "command": "",
+              "targets": [str(value) for value in targets] if isinstance(targets, list) else []}
+    if name in {"spawn_agent", "spawn_agents", "spawn_agents_on_csv"}:
+        result.update(kind="delegate", label="Deleguje zadanie do subagenta")
+    elif name in {"wait", "wait_agent", "wait_agents"}:
+        result.update(kind="wait", label="Czeka na wynik subagentów")
+    elif name in {"send_input", "send_message", "resume_agent"}:
+        result.update(kind="coordinate", label="Przekazuje instrukcje agentowi")
+    elif name == "apply_patch" or paths:
+        result.update(kind="edit", label="Modyfikuje kod", files=unique_paths(paths + explicit))
+    elif name in {"update_plan", "plan"}:
+        result.update(kind="plan", label="Aktualizuje plan pracy")
+    elif command:
+        try:
+            words = shlex.split(command)
+        except ValueError:
+            words = []
+        paths = unique_paths([word for word in words if CODE_PATH.fullmatch(word)] + explicit)
+        result.update(command=shorten(redact(command), 400), files=paths)
+        if re.search(r"\b(?:pytest|unittest|jest|vitest|mvn\s+test|gradle\s+test|npm\s+(?:run\s+)?test|go\s+test|cargo\s+test)\b", command):
+            result.update(kind="test", label="Uruchamia testy")
+        elif re.search(r"\b(?:git\s+(?:diff|status|log|show)|rg|grep|cat|sed\s+-n|head|tail|find|ls)\b", command) and not re.search(r"(?<![<])>(?![=>])|\bsed\s+-i\b|\btee\b", command):
+            result.update(kind="inspect", label="Analizuje kod lub pliki")
+        elif re.search(r"\bsed\s+-i\b|\btee\b|(?<![<])>(?![=>])", command):
+            result.update(kind="possible_edit", label="Polecenie może zapisywać pliki")
+        else:
+            result.update(kind="command", label="Wykonuje polecenie")
+    elif explicit:
+        result["files"] = unique_paths(explicit)
+        if name in {"write_file", "edit_file", "replace_file", "create_file", "update_file"}:
+            result.update(kind="edit", label="Modyfikuje pliki")
+        elif name in {"read_file", "read"}:
+            result.update(kind="inspect", label="Czyta pliki")
+    return result
+
+
+def spawn_id(raw):
+    data = arguments(raw)
+    value = data.get("agent_id") or data.get("thread_id")
+    return value if isinstance(value, str) and value else None
+
+
+def exit_code(raw):
+    match = re.search(r"(?:Process exited with code|Exit code|exit_code)\s*[:=]?\s*(-?\d+)", raw, re.I)
+    return int(match.group(1)) if match else None
+
+
+class Activity:
+    """Track actions, results and delegation as separate evidence."""
+
+    def __init__(self):
+        self.pending = {}
+        self.last = None
+        self.files = {}
+        self.children = {}
+        self.timeline = []
+
+    def remember(self, action):
+        self.timeline = (self.timeline + [dict(action)])[-12:]
+        self.last = action
+
+    def begin(self, name, raw, call_id, timestamp):
+        action = dict(classify(name, raw), time=timestamp, outcome="requested")
+        if call_id:
+            self.pending[call_id] = (action, name, raw)
+        for path in action["files"]:
+            self.files[path] = {"path": path, "kind": action["kind"], "time": timestamp, "outcome": "requested"}
+        self.remember(action)
+
+    def complete(self, call_id, output, timestamp):
+        previous = self.pending.pop(call_id, None)
+        if not previous:
+            return
+        action, name, raw = previous
+        code = exit_code(output)
+        outcome = "error" if code not in (0, None) else "result_recorded"
+        if action["kind"] == "edit" and re.search(r"(?m)^(?:Success\. Updated the following files:|Applied patch)", output):
+            outcome = "reported_success"
+        elif code == 0:
+            outcome = "exit_0"
+        completed = dict(action, time=timestamp, outcome=outcome, result=shorten(redact(output), 300))
+        for path in action["files"]:
+            self.files[path] = {"path": path, "kind": action["kind"], "time": timestamp, "outcome": outcome}
+        if name == "spawn_agent":
+            child_id = spawn_id(output)
+            if child_id:
+                data = arguments(raw)
+                self.children[child_id] = {
+                    "id": child_id, "task": shorten(redact(str(data.get("message") or data.get("prompt") or "")), 400),
+                    "role": shorten(str(data.get("agent_type") or ""), 80), "time": timestamp,
+                }
+        self.remember(completed)
+
+    def snapshot(self):
+        return {
+            "current": [item[0] for item in self.pending.values()][-5:],
+            "last": self.last,
+            "files": list(self.files.values())[-30:],
+            "children": list(self.children.values())[-100:],
+            "timeline": self.timeline,
+        }
