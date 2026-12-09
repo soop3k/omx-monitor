@@ -1,5 +1,6 @@
 """Classify recorded tool actions without executing or interpreting shell commands."""
 
+import ast
 import json
 import re
 import shlex
@@ -46,6 +47,31 @@ def command_text(data):
     return ""
 
 
+WRAPPER = re.compile(r"\btools\.(?:exec_command|shell|exec)\s*\(")
+STATIC_COMMAND = re.compile(
+    r"""\b(?:cmd|command)\s*:\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"""
+)
+
+
+def unwrap_command(command):
+    """Extract a literal shell command from a recorded JS wrapper, without executing it."""
+    if not WRAPPER.search(command):
+        return command
+    commands = []
+    for call in WRAPPER.split(command)[1:]:
+        match = STATIC_COMMAND.search(call)
+        if not match:
+            continue
+        literal = match.group(1)
+        try:
+            value = json.loads(literal) if literal.startswith('"') else ast.literal_eval(literal)
+        except (ValueError, SyntaxError):
+            continue
+        if isinstance(value, str) and value.strip():
+            commands.append(value)
+    return " ; ".join(commands)
+
+
 def classify(name, raw):
     data = arguments(raw)
     tool = name.rsplit(".", 1)[-1]
@@ -58,6 +84,7 @@ def classify(name, raw):
     code = data.get("code")
     if not command and isinstance(code, str):
         command = code
+    command = unwrap_command(command)
     patch = data.get("patch") or data.get("input") or raw
     paths = [a or b for a, b in PATCH_PATH.findall(str(patch))]
     explicit = [data[key] for key in ("path", "file_path", "filename") if isinstance(data.get(key), str)]
@@ -66,15 +93,15 @@ def classify(name, raw):
         targets = [targets]
     result = {"kind": "tool", "label": "Wywołuje " + name, "files": [], "command": "",
               "targets": [str(value) for value in targets] if isinstance(targets, list) else []}
-    if name in {"spawn_agent", "spawn_agents", "spawn_agents_on_csv"}:
+    if tool in {"spawn_agent", "spawn_agents", "spawn_agents_on_csv"}:
         result.update(kind="delegate", label="Deleguje zadanie do subagenta")
-    elif name in {"wait", "wait_agent", "wait_agents"}:
+    elif tool in {"wait", "wait_agent", "wait_agents"}:
         result.update(kind="wait", label="Czeka na wynik subagentów")
-    elif name in {"send_input", "send_message", "resume_agent"}:
+    elif tool in {"send_input", "send_message", "resume_agent"}:
         result.update(kind="coordinate", label="Przekazuje instrukcje agentowi")
-    elif name == "apply_patch" or paths:
+    elif tool == "apply_patch" or paths:
         result.update(kind="edit", label="Modyfikuje kod", files=unique_paths(paths + explicit))
-    elif name in {"update_plan", "plan"}:
+    elif tool in {"update_plan", "plan"}:
         result.update(kind="plan", label="Aktualizuje plan pracy")
     elif command:
         try:
@@ -85,8 +112,29 @@ def classify(name, raw):
         result.update(command=shorten(redact(command), 400), files=paths)
         if re.search(r"\b(?:pytest|unittest|jest|vitest|playwright\s+test|mvn\s+(?:test|verify)|gradle\s+test|npm\s+(?:run\s+)?test|go\s+test|cargo\s+test)\b", command):
             result.update(kind="test", label="Uruchamia testy")
-        elif re.search(r"\bdocker(?:\s+compose)?\s+(?:ps|stats|logs|inspect)\b", command):
+        elif re.search(r"\brm\s+(?:-\S+\s+)*\S+", command):
+            result.update(kind="cleanup", label="Usuwa pliki lub katalogi")
+            targets = []
+            for index, word in enumerate(words):
+                if word == "rm" or word.endswith("/rm"):
+                    for target in words[index + 1:]:
+                        if target in {";", "&&", "||", "|"}:
+                            break
+                        if not target.startswith("-"):
+                            targets.append(target)
+                    break
+            result["files"] = unique_paths(targets)
+        elif re.search(r"\bdocker(?:\s+compose)?\b.*\b(?:ps|stats|logs|inspect)\b", command):
             result.update(kind="inspect", label="Sprawdza kontenery Docker")
+        elif re.search(r"\bdocker\s+compose\b", command):
+            if re.search(r"\b(?:up|start|run)\b", command):
+                result.update(kind="docker", label="Uruchamia środowisko Docker Compose")
+            elif re.search(r"\b(?:down|stop|kill)\b", command):
+                result.update(kind="docker", label="Zatrzymuje środowisko Docker Compose")
+            elif re.search(r"\bbuild\b", command):
+                result.update(kind="build", label="Buduje obrazy Docker")
+            else:
+                result.update(kind="docker", label="Sprawdza konfigurację Docker Compose")
         elif re.search(r"\b(?:git\s+(?:diff|status|log|show)|rg|grep|cat|sed\s+-n|head|tail|find|ls)\b", command) and not re.search(r"(?<![<])>(?![=>])|\bsed\s+-i\b|\btee\b", command):
             result.update(kind="inspect", label="Analizuje kod lub pliki")
         elif re.search(r"\bsed\s+-i\b|\btee\b|(?<![<])>(?![=>])", command):
@@ -96,7 +144,7 @@ def classify(name, raw):
     elif tool in {"exec", "exec_command", "shell", "local_shell_call"}:
         description = data.get("description") or data.get("title")
         result.update(kind="command", label="Wykonuje polecenie")
-        if isinstance(description, str):
+        if isinstance(description, str) and not WRAPPER.search(description):
             result["command"] = shorten(redact(description), 160)
     elif explicit:
         result["files"] = unique_paths(explicit)
