@@ -62,6 +62,12 @@ Open Details, enter a one-line message, and confirm Send. The server rescans the
 
 Summaries are extracted from logs: last instruction, agent updates, tool calls without recorded results, last result, recorded error, counts and recent activity. They are evidence-based excerpts, not LLM-written summaries. No additional tokens are spent by monitoring.
 
+## VPS resources
+
+Open the VPS tab for RAM, CPU, swap, disk, OOM kill count, running Docker containers and the top 100 processes by RSS. Host metrics are sampled every five seconds; Docker is collected independently. The 30-minute chart is kept in memory and resets when the monitor restarts. Stop sends SIGTERM or runs docker stop; Kill sends SIGKILL or runs docker kill. Both require browser confirmation. Only processes owned by the monitor's Linux user can be signalled; the monitor, its ancestors and key system process names are protected. Process signalling requires Linux pidfd support. Docker controls require existing permission to use Docker; the installer does not grant Docker or sudo privileges. Docker stop does not delete containers or volumes, but can interrupt workloads.
+
+Check Docker access as the service user with `docker ps`. If Docker is inaccessible, the rest of the dashboard remains usable. A stopped service may be restarted by its supervisor or by subsequent orchestration. If the VPS becomes completely unresponsive, this same-host dashboard also becomes unavailable.
+
 ## Design
 
 - monitor/discovery.py: Linux processes, Codex homes and OMX team state.
@@ -70,6 +76,7 @@ Summaries are extracted from logs: last instruction, agent updates, tool calls w
 - monitor/http.py: loopback HTTP API and static assets.
 - monitor/access.py: explicit HTTPS origin and authentication.
 - monitor/reply.py: conservative tmux reply delivery.
+- monitor/vps.py: host metrics and guarded process/container actions.
 - web/: HTML, CSS and JavaScript.
 - scripts/install-service.sh: boot-time service installation.
 - tests/: offline tests using synthetic data.
@@ -83,6 +90,7 @@ Loopback binding by default. Local access without a configured password is only 
 ```bash
 python3 -m unittest discover -s tests -v
 node --check web/app.js
+node --check web/vps.js
 bash -n scripts/install-service.sh
 ```
 
