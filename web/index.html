@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OMX Agent Monitor</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo">OMX</span><div><strong>Agent Monitor</strong><small>Observability / Codex</small></div></div>
+    <div class="controls"><span id="connection" role="status">Connecting…</span><button id="refresh">Odśwież</button><button id="pause">Wstrzymaj</button></div>
+  </header>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="section-title"><h2>Instancje OMX</h2><span id="run-count" class="count">0</span></div>
+      <input id="run-search" type="search" placeholder="Szukaj instancji…" aria-label="Szukaj instancji">
+      <label class="checkbox"><input id="history" type="checkbox" checked> Pokaż historię</label>
+      <div id="runs" class="runs"></div>
+      <p id="scan-info" class="muted"></p>
+    </aside>
+    <main>
+      <div id="warnings"></div>
+      <section id="overview"></section>
+      <div id="workspace" class="workspace">
+        <section>
+          <div class="section-title"><h2>Agenci</h2><input id="agent-search" type="search" placeholder="Szukaj agenta…" aria-label="Szukaj agenta"></div>
+          <div id="agents"></div>
+        </section>
+        <section id="details" class="details" hidden>
+          <div class="detail-header">
+            <div class="section-title"><h2 id="detail-title">Details</h2><button id="close" aria-label="Zamknij szczegóły">✕</button></div>
+            <p id="detail-meta" class="muted"></p>
+            <div id="usage" class="usage"></div>
+            <div class="controls">
+              <select id="filter" aria-label="Rodzaj zdarzeń">
+                <option value="all">Wszystko</option>
+                <option value="messages">Rozmowa</option>
+                <option value="tools">Narzędzia</option>
+                <option value="event">Zdarzenia</option>
+              </select>
+              <button id="older">← Starsze</button><button id="newer">Nowsze →</button><button id="tail">Na żywo</button>
+              <span id="page-info" class="muted"></span>
+            </div>
+          </div>
+          <div id="chat" class="chat" tabindex="0"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+</body>
+</html>
