@@ -203,3 +203,21 @@ main { min-width: 0; padding: 22px; }
 .brief-goal p { font-size: 12px; color: var(--text); }
 .brief-current { border-left: 2px solid var(--accent); padding-left: 9px; }
 .brief-current p { font-size: 13px; font-weight: 600; color: var(--accent); }
+
+/* Agent details: compact overview with opt-in diagnostics. */
+.detail-tabs { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 12px; }
+.detail-tabs button { font-size: 11px; padding: 5px 8px; }
+.detail-tabs button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.detail-body { padding: 12px; min-width: 0; max-height: 65vh; overflow: auto; }
+.detail-summary { display: grid; gap: 8px; }
+.detail-summary > .pill { justify-self: start; }
+.detail-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 6px; margin: 8px 0; }
+.detail-stats .metric { padding: 9px; }
+.detail-stats .metric strong { font-size: 16px; }
+.detail-more { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 12px; }
+.detail-more summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.used-skills { margin: 8px 0; }
+.skill-chips { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.skill-chip { border: 1px solid var(--line); color: var(--accent); background: var(--panel-hover); border-radius: 5px; padding: 2px 6px; font-size: 11px; overflow-wrap: anywhere; max-width: 100%; }
+.skill-evidence { display: grid; gap: 3px; border-top: 1px solid var(--line); padding: 9px 0; overflow-wrap: anywhere; }
+#detail-logs .chat { max-height: 48vh; min-height: 150px; padding: 10px 0; }
