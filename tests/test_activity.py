@@ -68,6 +68,17 @@ class ActivityTest(unittest.TestCase):
         agents["other"] = {**root, "id": "other"}
         self.assertIsNotNone(reply_target(child, agents)[1])
 
+    def test_shell_events_expose_command_hidden_by_outer_exec(self):
+        transcript = Transcript()
+        timestamp = "2026-12-09T12:00:00Z"
+        transcript.response(timestamp, {"type": "function_call", "name": "exec", "call_id": "outer", "arguments": "{}"})
+        transcript.event(timestamp, {"type": "exec_command_begin", "call_id": "inner", "command": ["bash", "-lc", "pytest tests/test_api.py"]})
+        actions = transcript.activity.snapshot()
+        self.assertEqual(actions["last"]["kind"], "test")
+        self.assertEqual(actions["last"]["files"], ["tests/test_api.py"])
+        transcript.event(timestamp, {"type": "exec_command_end", "call_id": "inner", "command": ["pytest", "tests/test_api.py"], "exit_code": 0})
+        self.assertEqual(transcript.activity.snapshot()["last"]["outcome"], "exit_0")
+
     def test_wait_and_delegation(self):
         activity = Activity()
         activity.begin("spawn_agent", json.dumps({"agent_type": "executor", "message": "Build API"}), "spawn", "2026-12-09T12:00:00Z")
