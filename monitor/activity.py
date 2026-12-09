@@ -140,6 +140,25 @@ class Activity:
             self.files[path] = {"path": path, "kind": action["kind"], "time": timestamp, "outcome": "requested"}
         self.remember(action)
 
+    def exec_event(self, payload, timestamp, finished=False):
+        """Actual shell events carry commands even when the outer exec call is opaque."""
+        call_id = payload.get("call_id") or payload.get("id")
+        raw = json.dumps(payload, ensure_ascii=False)
+        if not command_text(payload):
+            if finished and call_id:
+                self.complete(call_id, "Exit code: " + str(payload.get("exit_code", "")), timestamp)
+            return
+        action = dict(classify("exec_command", raw), time=timestamp, outcome="requested")
+        if call_id:
+            self.pending[call_id] = (action, "exec_command", raw)
+        if finished:
+            if call_id:
+                self.complete(call_id, "Exit code: " + str(payload.get("exit_code", "")) + "\n" + str(payload.get("aggregated_output") or "")[:1000], timestamp)
+            else:
+                self.remember(dict(action, outcome="result_recorded"))
+        else:
+            self.remember(action)
+
     def complete(self, call_id, output, timestamp):
         previous = self.pending.pop(call_id, None)
         if not previous:
