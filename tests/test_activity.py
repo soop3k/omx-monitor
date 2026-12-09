@@ -95,6 +95,16 @@ class ActivityTest(unittest.TestCase):
         transcript.event(timestamp, {"type": "exec_command_end", "call_id": "inner", "command": ["pytest", "tests/test_api.py"], "exit_code": 0})
         self.assertEqual(transcript.activity.snapshot()["last"]["outcome"], "exit_0")
 
+    def test_skill_context_does_not_replace_user_goal(self):
+        transcript = Transcript()
+        timestamp = "2026-12-09T12:00:00Z"
+        transcript.message(timestamp, "user", "Implement market import")
+        transcript.message(timestamp, "user", "<skill><name>openspec-omx</name>instructions</skill>")
+        self.assertEqual(transcript.task, "Implement market import")
+        transcript.response(timestamp, {"type": "function_call", "name": "update_plan", "arguments": json.dumps({"plan": [{"step": "Verify retry behavior", "status": "in_progress"}]})})
+        self.assertEqual(transcript.plan[0]["step"], "Verify retry behavior")
+        self.assertEqual(classify("exec", 'const r = await tools.write_stdin({session_id: 1, chars: ""});')["kind"], "poll")
+
     def test_wait_and_delegation(self):
         activity = Activity()
         activity.begin("spawn_agent", json.dumps({"agent_type": "executor", "message": "Build API"}), "spawn", "2026-12-09T12:00:00Z")
