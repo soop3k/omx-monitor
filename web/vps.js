@@ -1,7 +1,7 @@
 "use strict";
 
 const VPS = (() => {
-  const view = { data: null, busy: false, pending: new Set(), sort: "rss" };
+  const view = { data: null, busy: false, pending: new Set(), sort: "rss", collapsed: new Set() };
 
   function size(bytes) {
     if (!Number.isFinite(bytes)) return "—";
@@ -127,6 +127,45 @@ const VPS = (() => {
     return label;
   }
 
+  function renderDocker(docker) {
+    const groups = DockerGroups.group(docker.rows);
+    $("vps-docker-info").textContent = docker.error || docker.count + " kontenerów · " + groups.filter(group => group.project).length + " projektów Compose";
+    const sections = groups.map(group => {
+      const key = group.project;
+      const section = node("details", "docker-group");
+      section.open = !view.collapsed.has(key);
+      const heading = node("summary", "docker-group-heading");
+      const title = node("div");
+      title.append(node("strong", "", key || "Poza Docker Compose"), node("small", "", group.rows.length + " kontenerów"));
+      const totals = node("div", "docker-group-totals");
+      const coverage = metric => metric.known < group.rows.length ? " (" + metric.known + "/" + group.rows.length + ")" : "";
+      totals.append(
+        node("strong", "", "RAM " + size(group.memory.value) + coverage(group.memory)),
+        node("small", "", "CPU " + (group.cpu.value == null ? "—" : group.cpu.value.toFixed(1) + "%") + coverage(group.cpu))
+      );
+      heading.append(title, totals);
+      section.append(heading);
+      if (section.open) {
+        section.append(table(["Kontener", "Status", "RAM", "CPU", "PID count", "Akcje"], group.rows.map(row => {
+          const label = node("div");
+          label.append(node("strong", "", row.name), node("p", "muted", row.image || ""));
+          return [label, row.status, row.memory, row.cpu, row.pids,
+            actions(row.name, "docker:" + row.id, {kind: "container", id: row.id}, row.can_stop)];
+        })));
+      }
+      section.addEventListener("toggle", () => {
+        if (section.open) {
+          if (view.collapsed.delete(key)) render();
+        } else {
+          view.collapsed.add(key);
+        }
+      });
+      return section;
+    });
+    $("vps-containers").replaceChildren(...sections);
+    if (!sections.length) $("vps-containers").append(empty(docker.error || "Brak uruchomionych kontenerów."));
+  }
+
   function render() {
     const data = view.data;
     if (!data?.memory) return;
@@ -160,13 +199,7 @@ const VPS = (() => {
       row.cpu == null ? "—" : row.cpu + "%",
       actions(row.name + " (PID " + row.pid + ")", "pid:" + row.pid, {kind: "process", pid: row.pid, start: row.start}, row.can_stop)
     ])));
-    $("vps-docker-info").textContent = docker.error || docker.count + " uruchomionych kontenerów";
-    $("vps-containers").replaceChildren(table(["Kontener / Compose", "Status", "RAM", "CPU", "PID count", "Akcje"], docker.rows.map(row => {
-      const label = node("div");
-      label.append(node("strong", "", row.name), node("p", "muted", row.project || row.image || ""));
-      return [label, row.status, row.memory, row.cpu, row.pids,
-        actions(row.name, "docker:" + row.id, {kind: "container", id: row.id}, row.can_stop)];
-    })));
+    renderDocker(docker);
   }
 
   async function refresh() {
