@@ -78,3 +78,27 @@ test("task descriptions and plan steps override technical polling", () => {
   assert.equal(activity.goal({task: "<skill> injected content"}), "Brak rzeczywistego celu w logu.");
   assert.equal(activity.summary({display_status: "working", summary: "const r = await tools.write_stdin({session_id: 1});"}), "Brak szczegółów bieżącej operacji w logu.");
 });
+
+test("roster groups agents by observed status without dropping finished threads", () => {
+  const agent = (id, status, start) => ({id, name: id, display_status: status, start});
+  const rows = [
+    agent("working-b", "working", 20), agent("working-a", "running", 10),
+    agent("waiting", "waiting", 5), agent("idle", "idle", 8),
+    agent("done", "completed", 2), agent("stale", "stale", 1),
+  ];
+  const groups = activity.groups(rows);
+  assert.deepEqual(groups.working.map(row => row.id), ["working-a", "working-b"]);
+  assert.deepEqual(groups.waiting.map(row => row.id), ["waiting", "idle"]);
+  assert.deepEqual(groups.other.map(row => row.id), ["stale", "done"]);
+});
+
+test("live pane shows working and recently spawned agents, not old or waiting threads", () => {
+  const agent = (id, status, start) => ({id, display_status: status, start});
+  const rows = [
+    agent("active", "working", 100), agent("new", "unknown", 290),
+    agent("old", "unknown", 100), agent("waiting", "waiting", 295),
+    agent("done", "completed", 299), agent("no-start", "unknown", null),
+  ];
+  assert.deepEqual(activity.liveAgents(rows, 300).map(row => row.id), ["new", "active"]);
+  assert.deepEqual(activity.liveAgents(rows, 500).map(row => row.id), ["active"]);
+});
