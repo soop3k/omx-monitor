@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .discovery import discover, process_scan, runtime_key, team_workers
 from .transcript import TranscriptReader
-from .reply import ReplyError, reply_reason, send_reply
+from .reply import ReplyError, reply_reason, send_reply, validate_message
 
 
 def collect_agents(homes, processes, openfiles, reader, days, now):
@@ -113,6 +113,28 @@ def resolve_agent_status(agent, run_active, now):
         if not last or now - last > STALE_AFTER_SECONDS:
             return "stale", "historical idle state; no current worker process confirmed"
     return status, source
+
+
+def reply_target(agent, agents):
+    """Native subagents share their parent's terminal; never paste into a guessed pane."""
+    current = agent
+    seen = {agent["id"]}
+    while current.get("parent"):
+        parent = current["parent"]
+        if parent in seen or parent not in agents:
+            return None, "Nie odnaleziono jednoznacznego Orchestratora."
+        seen.add(parent)
+        current = agents[parent]
+    reason = reply_reason(current)
+    if reason:
+        return None, reason
+    roots = [
+        item for item in agents.values()
+        if item.get("pid") == current.get("pid") and not item.get("parent")
+    ]
+    if len(roots) != 1:
+        return None, "Nie można jednoznacznie ustalić aktywnego wątku Codexa."
+    return current, None
 
 
 class RunGrouper:
@@ -228,7 +250,9 @@ class RunGrouper:
             for agent in group["agents"]:
                 status, source = resolve_agent_status(agent, group["active"], now)
                 agent.update(display_status=status, status_source=source)
-                agent['reply_reason'] = reply_reason(agent)
+                target, reason = reply_target(agent, self.agents) if agent["id"] in self.agents else (None, reply_reason(agent))
+                agent["reply_reason"] = reason
+                agent["reply_via"] = target["name"] if target and target["id"] != agent["id"] else None
             group["agents"].sort(key=lambda agent: (
                 bool(agent.get("parent")), agent.get("start") or 0, agent["name"],
             ))
@@ -270,21 +294,27 @@ class Monitor:
 
     def reply(self, agent_id, message):
         with self.lock:
-            agents = [
-                agent for run in self.scan(force=True)["runs"] for agent in run["agents"]
-                if agent["id"] == agent_id
-            ]
-            if len(agents) != 1:
-                raise ReplyError("Nie można jednoznacznie odnaleźć agenta.")
-            agent = agents[0]
-            # Multiple root transcripts open in the same process make its active thread ambiguous.
-            siblings = [
-                item for run in self.snapshot["runs"] for item in run["agents"]
-                if item.get("pid") == agent.get("pid") and not item.get("parent")
-            ]
-            if len(siblings) != 1:
-                raise ReplyError("Nie można jednoznacznie ustalić aktywnego wątku.")
-            return send_reply(agent, message)
+            message = validate_message(message)
+            runs = [run for run in self.scan(force=True)["runs"] if run["active"]]
+            matching = [(run, agent) for run in runs for agent in run["agents"] if agent["id"] == agent_id]
+            if len(matching) != 1:
+                raise ReplyError("Nie można jednoznacznie odnaleźć aktywnej sesji agenta.")
+            run, agent = matching[0]
+            all_agents = {item["id"]: item for session in runs for item in session["agents"]}
+            target, reason = reply_target(agent, all_agents)
+            if reason:
+                raise ReplyError(reason)
+            if target not in run["agents"]:
+                raise ReplyError("Orchestrator nie należy do wybranej sesji.")
+            if target["id"] != agent["id"]:
+                message = (
+                    f"Przekaż następującą wiadomość do subagenta {agent['name']} "
+                    f"(thread ID: {agent['id']}), jeśli nadal jest dostępny: {message}"
+                )
+                result = send_reply(target, message)
+                return {**result, "message": "Instrukcja przekazana do terminala Orchestratora. "
+                        "Dostarczenie do subagenta zależy od Orchestratora."}
+            return send_reply(target, message)
 
     def details(self, agent_id, offset=0, limit=100, tail=False):
         with self.lock:
