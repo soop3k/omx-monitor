@@ -156,7 +156,9 @@ const VPS = (() => {
           {kind: "docker_project", project: key, ids: group.rows.map(row => row.id)},
           group.rows.every(row => row.can_stop), true
         ));
-        section.append(controls);
+        // Keep group controls available even when the container list is collapsed.
+        heading.append(controls);
+        controls.addEventListener("click", event => event.stopPropagation());
       }
       if (section.open) {
         section.append(table(["Kontener", "Status", "RAM", "CPU", "PID count", "Akcje"], group.rows.map(row => {
