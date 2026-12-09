@@ -37,6 +37,22 @@ python3 -m monitor.access https://omx.example.com --username admin
 sudo systemctl restart omx-monitor
 ```
 
+For a fresh installation, configure login and the boot-time service together with:
+
+```bash
+bash scripts/install-service.sh "$HOME/work" 8765 https://omx.example.com
+```
+
+The installer prompts for the admin password once; subsequent service restarts load the saved configuration without prompting.
+
+For Caddy on the same host, with no IP restrictions:
+
+```caddyfile
+omx.example.com {
+    reverse_proxy 127.0.0.1:8765
+}
+```
+
 Replace the example domain. The password is prompted interactively and stored as a salted hash in ~/.config/omx-monitor/access.json (0600). Once configured, authentication is required on localhost as well.
 
 Configure your existing HTTPS reverse proxy to point to http://127.0.0.1:8765 and preserve the original Host. For example, inside an existing Nginx HTTPS server block with a valid TLS certificate:
