@@ -49,7 +49,9 @@ class GroupingTest(unittest.TestCase):
             10: process(10, leader["home"], omx_parent=1),
             20: process(20, worker["home"], omx_parent=2),
         }
-        groups = self.group([worker, leader], processes)
+        launcher = process(2, worker["home"], codex=False, omx=True)
+        processes[2] = launcher
+        groups = self.group([worker, leader], processes, [launcher])
         self.assertEqual(len(groups), 1)
         self.assertEqual(len(groups[0]["agents"]), 2)
 
