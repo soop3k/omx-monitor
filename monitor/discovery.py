@@ -11,7 +11,7 @@ SKIP = {
     "build", ".cache", "vendor", "plugins", "skills", "prompts", "logs", "tmp",
     "cache", ".npm",
 }
-ENV_KEYS = {b"CODEX_HOME", b"OMX_SESSION_ID", b"OMX_TEAM_WORKER", b"TMUX_PANE"}
+ENV_KEYS = {b"CODEX_HOME", b"OMX_SESSION_ID", b"OMX_TEAM_WORKER", b"TMUX_PANE", b"TMUX"}
 
 
 def runtime_key(home):
