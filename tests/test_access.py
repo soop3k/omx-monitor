@@ -53,6 +53,22 @@ class AccessTest(unittest.TestCase):
             self.assertFalse(access.authenticated(headers))
             self.assertTrue(access.authenticated({"Host": "localhost:8765"}))
 
+    def test_explicit_no_auth_mode(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "access.json"
+            path.write_text(json.dumps({
+                "origin": "https://omx.example.com", "mode": "public",
+            }))
+            access = Access(path)
+            headers = {"Host": "omx.example.com", "X-Forwarded-Proto": "https"}
+            self.assertTrue(access.authenticated(headers))
+            self.assertFalse(access.can_post(headers))
+            headers["Origin"] = "https://omx.example.com"
+            self.assertTrue(access.can_post(headers))
+            headers["Host"] = "other.example.com"
+            self.assertFalse(access.authenticated(headers))
+            self.assertFalse(access.can_post(headers))
+
     def test_origin_validation(self):
         with self.assertRaises(ValueError):
             validate_origin("http://omx.example.com")
