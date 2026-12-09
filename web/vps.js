@@ -153,12 +153,11 @@ const VPS = (() => {
             actions(row.name, "docker:" + row.id, {kind: "container", id: row.id}, row.can_stop)];
         })));
       }
-      section.addEventListener("toggle", () => {
-        if (section.open) {
-          if (view.collapsed.delete(key)) render();
-        } else {
-          view.collapsed.add(key);
-        }
+      heading.addEventListener("click", event => {
+        event.preventDefault();
+        if (view.collapsed.has(key)) view.collapsed.delete(key);
+        else view.collapsed.add(key);
+        render();
       });
       return section;
     });
