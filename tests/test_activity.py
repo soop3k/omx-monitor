@@ -2,7 +2,7 @@ import json
 import unittest
 
 from monitor.activity import Activity, classify
-from monitor.service import RunGrouper, link_delegations, resolve_agent_status
+from monitor.service import RunGrouper, link_delegations, resolve_agent_status, reply_target
 from monitor.transcript import Transcript
 
 
@@ -47,6 +47,26 @@ class ActivityTest(unittest.TestCase):
         self.assertFalse(transcript.pending)
         self.assertFalse(transcript.activity.snapshot()["current"])
         self.assertIsNone(transcript.turn_start)
+
+    def test_exec_command_context(self):
+        action = classify("exec", json.dumps({"action": {"command": ["bash", "-lc", "pytest tests/test_api.py"]}}))
+        self.assertEqual(action["kind"], "test")
+        self.assertEqual(action["files"], ["tests/test_api.py"])
+        self.assertEqual(action["command"], "pytest tests/test_api.py")
+        action = classify("exec", json.dumps({"cmd": "docker compose ps"}))
+        self.assertEqual(action["label"], "Sprawdza kontenery Docker")
+        self.assertEqual(classify("exec", "{}")["kind"], "command")
+
+    def test_route_subagent_to_idle_root(self):
+        root = {"id": "root", "name": "Orchestrator", "pid": 42, "path": "/tmp/log", "status": "idle"}
+        child = {"id": "child", "parent": "root", "pid": 42}
+        agents = {"root": root, "child": child}
+        self.assertEqual(reply_target(child, agents), (root, None))
+        root["status"] = "working"
+        self.assertIsNotNone(reply_target(child, agents)[1])
+        root["status"] = "idle"
+        agents["other"] = {**root, "id": "other"}
+        self.assertIsNotNone(reply_target(child, agents)[1])
 
     def test_wait_and_delegation(self):
         activity = Activity()
