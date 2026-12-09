@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 
 from .discovery import discover, process_scan, runtime_key, team_workers
+from .common import parse_time
 from .transcript import TranscriptReader
 from .brief import Briefs
 from .token_usage import session_token_usage
@@ -83,7 +84,7 @@ def link_delegations(agents):
                 "role": child["role"] or "subagent", "home": parent["home"], "cwd": parent["cwd"],
                 "task": child["task"], "delegated_task": child["task"],
                 "summary": "Delegacja zapisana; brak osobnego transkryptu.",
-                "status": "unknown", "last": None, "start": None, "tokens": {},
+                "status": "unknown", "last": parse_time(child.get("time")), "start": parse_time(child.get("time")), "tokens": {},
                 "pid": None, "pane": None, "path": None,
             }
 
