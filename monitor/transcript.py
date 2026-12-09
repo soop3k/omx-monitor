@@ -120,7 +120,9 @@ class Transcript:
         elif kind in TOOL_CALLS:
             self.tools_started += 1
             name = payload.get("name") or kind
-            argument = text(payload.get("arguments") or payload.get("input") or payload.get("action") or "")
+            raw_argument = payload.get("arguments") or payload.get("input") or payload.get("action") or ""
+            # Preserve structured tool arguments; text() may discard command fields.
+            argument = json.dumps(raw_argument, ensure_ascii=False) if isinstance(raw_argument, (dict, list)) else text(raw_argument)
             self.tool = f"{name}: {shorten(argument, 180)}"
             call_id = payload.get("call_id") or payload.get("id")
             self.activity.begin(name, argument, call_id, timestamp)
