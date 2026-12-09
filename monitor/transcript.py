@@ -121,6 +121,7 @@ class Transcript:
             self.add(timestamp, "event", text(payload.get("message") or kind))
         elif kind in {"exec_command_begin", "exec_command_end"}:
             self.activity.exec_event(payload, timestamp, finished=kind == "exec_command_end")
+            self.skill_usage.exec_event(payload, timestamp, finished=kind == "exec_command_end")
         elif kind in {"user_message", "agent_message"}:
             role = "user" if kind == "user_message" else "assistant"
             self.message(timestamp, role, text(payload.get("message")), recorded=False)
@@ -188,6 +189,7 @@ class Transcript:
             item = obj(record.get("item") or payload.get("item"))
             if item.get("type") == "command_execution":
                 self.activity.exec_event(item, timestamp, finished=kind == "item.completed")
+                self.skill_usage.exec_event(item, timestamp, finished=kind == "item.completed")
             elif item.get("type") == "agent_message":
                 self.message(timestamp, "assistant", text(item.get("text")), recorded=False)
         elif kind == "compacted":
