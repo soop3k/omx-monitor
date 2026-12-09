@@ -14,7 +14,7 @@ const STATUS = {
   working: "Pracuje", idle: "Oczekuje", done: "Zakończony",
   completed: "Zakończony", blocked: "Blokada", failed: "Błąd",
   error: "Błąd", interrupted: "Przerwany", offline: "Offline",
-  unknown: "Nieznany", draining: "Kończy", waiting: "Czeka na agentów", running: "Pracuje", busy: "Pracuje",
+  unknown: "Nieznany", stale: "Brak aktywności", draining: "Kończy", waiting: "Czeka na agentów", running: "Pracuje", busy: "Pracuje",
 };
 const EVENT_LABEL = {
   user: "Użytkownik / polecenie", assistant: "Agent",
@@ -140,14 +140,14 @@ function renderOverview(run) {
     return;
   }
   const heading = node("div", "section-title");
-  heading.append(node("h2", "", run.title), pill(run.active ? "working" : "offline", "Proces OMX / Codex"));
+  heading.append(node("h2", "", run.title), node("span", "pill " + (run.active ? "running" : "offline"), run.active ? "Sesja uruchomiona" : "Offline"));
   const known = run.agents.filter(agent => typeof agent.tokens?.total_tokens === "number");
   const started = run.agents.map(agent => agent.start).filter(Boolean);
   const elapsed = started.length ? duration((run.active ? Date.now() / 1000 : run.last) - Math.min(...started)) : "—";
   const metrics = node("div", "metrics");
   metrics.append(
     metric("Agenci / wątki", run.agents.length),
-    metric("Praca / oczekiwanie", run.agents.filter(agent => ["working", "running", "busy"].includes(agent.display_status)).length + " / " + run.agents.filter(agent => ["waiting", "idle", "blocked"].includes(agent.display_status)).length),
+    metric("Praca / oczekiwanie", run.active ? run.agents.filter(agent => AgentActivity.active(agent)).length + " / " + run.agents.filter(agent => ["waiting", "idle", "blocked"].includes(agent.display_status)).length : "0 / 0", run.agents.filter(agent => agent.display_status === "stale").length + " bez aktualnej aktywności"),
     metric("Tokeny narastająco", known.length ? formatNumber(known.reduce((sum, agent) => sum + agent.tokens.total_tokens, 0)) : "—",
       known.length + "/" + run.agents.length + " z pomiarem · nie kredyty"),
     metric("Czas od pierwszego wątku", elapsed)
