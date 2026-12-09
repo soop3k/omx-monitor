@@ -107,6 +107,7 @@ function renderRuns() {
   );
   if (!visible.some(run => run.id === state.runId)) {
     state.runId = visible[0]?.id || null;
+    state.showOtherAgents = false;
     resetDetails();
   }
   $("run-count").textContent = visible.length;
@@ -304,9 +305,11 @@ function liveCard(agent) {
   card.className = "live-agent live-compact" + (agent.id === state.agentId ? " selected" : "");
   card.setAttribute("aria-pressed", String(agent.id === state.agentId));
   const heading = node("div", "live-card-heading");
-  heading.append(node("strong", "", agent.name), pill(activity.status(agent), agent.status_source));
+  const newlySpawned = activity.status(agent) === "unknown";
+  heading.append(node("strong", "", agent.name), newlySpawned
+    ? node("span", "pill", "Nowy") : pill(activity.status(agent), agent.status_source));
   const goal = activity.compact(activity.goal(agent), 100);
-  const current = activity.compact(activity.summary(agent), 180);
+  const current = newlySpawned ? "Uruchomienie zapisane — oczekuje na dane z logu." : activity.compact(activity.summary(agent), 180);
   card.append(heading, node("p", "live-compact-goal", goal));
   if (current !== goal) card.append(node("p", "live-compact-current", current));
   const last = activity.timestamp(agent.last);
