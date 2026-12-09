@@ -191,8 +191,12 @@ def stop_process(pid, start, force=False):
     return {"ok": True, "message": "Wysłano SIGKILL." if force else "Wysłano SIGTERM."}
 
 
+def valid_container_id(identity):
+    return isinstance(identity, str) and len(identity) == 64 and all(c in "0123456789abcdef" for c in identity)
+
+
 def stop_container(identity, force=False):
-    if not isinstance(identity, str) or len(identity) != 64 or any(c not in "0123456789abcdef" for c in identity):
+    if not valid_container_id(identity):
         raise ValueError("Invalid Docker container ID")
     rows = docker_rows(docker_command("ps", "--no-trunc", "--format", "{{json .}}"))
     if not any(row["ID"] == identity for row in rows):
@@ -202,6 +206,47 @@ def stop_container(identity, force=False):
     else:
         docker_command("stop", "--time", "10", identity, timeout=25)
     return {"ok": True, "message": "Kontener zatrzymany."}
+
+
+def running_project_ids(project):
+    rows = docker_rows(docker_command("ps", "--no-trunc", "--format", "{{json .}}"))
+    return {
+        row["ID"] for row in rows
+        if compose_project(row.get("Labels", "")) == project
+    }
+
+
+def stop_project(project, identities, force=False):
+    """Stop only the exact Compose group confirmed by the operator."""
+    if not isinstance(project, str) or not project or len(project) > 256:
+        raise ValueError("Invalid Compose project")
+    if not isinstance(identities, list) or not identities or len(identities) > 400:
+        raise ValueError("Invalid container list")
+    if not all(valid_container_id(identity) for identity in identities):
+        raise ValueError("Invalid Docker container ID")
+
+    expected = set(identities)
+    if len(expected) != len(identities):
+        raise ValueError("Duplicate Docker container IDs")
+    if running_project_ids(project) != expected:
+        raise ValueError("Skład grupy się zmienił. Odśwież widok i potwierdź ponownie.")
+
+    try:
+        if force:
+            docker_command("kill", *sorted(expected), timeout=30)
+        else:
+            docker_command("stop", "--time", "10", *sorted(expected), timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        # A partial failure is possible; verify actual state before reporting.
+        pass
+
+    remaining = running_project_ids(project)
+    stopped = len(expected - remaining)
+    return {
+        "ok": not remaining,
+        "message": f"Zatrzymane: {stopped}/{len(expected)}. Nadal uruchomione w projekcie: {len(remaining)}.",
+        "remaining": len(remaining),
+    }
 
 
 class VPSMonitor:
@@ -279,4 +324,6 @@ class VPSMonitor:
             return stop_process(data.get("pid"), data.get("start"), force)
         if data.get("kind") == "container":
             return stop_container(data.get("id"), force)
+        if data.get("kind") == "docker_project":
+            return stop_project(data.get("project"), data.get("ids"), force)
         raise ValueError("Unknown resource type")
