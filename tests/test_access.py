@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from monitor.access import Access, derive, validate_origin
+from monitor.access import Access, derive, preserve_login, save_config, validate_origin
 from monitor.reply import ReplyError, reply_reason, validate_message
 
 
@@ -52,6 +52,35 @@ class AccessTest(unittest.TestCase):
             headers["X-Forwarded-Proto"] = "http"
             self.assertFalse(access.authenticated(headers))
             self.assertTrue(access.authenticated({"Host": "localhost:8765"}))
+
+    def test_reinstall_preserves_credentials(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "access.json"
+            self.assertFalse(preserve_login(path=path))
+            salt = bytes(range(16))
+            digest = derive("test-password-only", salt).hex()
+            config = {
+                "origin": "https://omx.example.com", "username": "admin",
+                "salt": salt.hex(), "digest": digest,
+            }
+            save_config(config, path)
+            before = path.read_bytes()
+            self.assertTrue(preserve_login(path=path))
+            self.assertTrue(preserve_login("https://omx.example.com", path))
+            self.assertEqual(path.read_bytes(), before)
+            self.assertTrue(preserve_login("https://new.example.com", path))
+            self.assertEqual(json.loads(path.read_text())["digest"], digest)
+            self.assertEqual(Access(path).origin, "https://new.example.com")
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_legacy_ip_requires_password_setup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "access.json"
+            save_config({
+                "origin": "https://omx.example.com", "mode": "ip",
+                "allowed_ips": ["203.0.113.10"],
+            }, path)
+            self.assertFalse(preserve_login(path=path))
 
     def test_origin_validation(self):
         with self.assertRaises(ValueError):
