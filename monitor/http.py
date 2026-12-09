@@ -1,22 +1,25 @@
 """Loopback HTTP adapter with optional authenticated HTTPS proxy access."""
 
 import json
+import subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from .access import Access
 from .reply import ReplyError
+from .vps import VPSMonitor
 
 WEB_ROOT = Path(__file__).resolve().parent.parent / "web"
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/vps.js": ("vps.js", "text/javascript; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/styles.css": ("styles.css", "text/css; charset=utf-8"),
 }
 
 
-def handler_for(monitor, access=None):
+def handler_for(monitor, access=None, vps=None):
     access = access if access is not None else Access()
 
     class Handler(BaseHTTPRequestHandler):
@@ -50,7 +53,7 @@ def handler_for(monitor, access=None):
                 return
             if not access.can_post(self.headers):
                 return self.respond({"error": "Origin rejected"}, status=403)
-            if self.path != "/api/reply":
+            if self.path not in {"/api/reply", "/api/vps/action"}:
                 return self.respond({"error": "Not found"}, status=404)
             if self.headers.get_content_type() != "application/json" or self.headers.get("Transfer-Encoding"):
                 return self.respond({"error": "Expected JSON"}, status=415)
@@ -60,15 +63,21 @@ def handler_for(monitor, access=None):
                     return self.respond({"error": "Invalid body length"}, status=413)
                 self.connection.settimeout(10)
                 data = json.loads(self.rfile.read(length))
-                if not isinstance(data, dict) or not isinstance(data.get("id"), str):
+                if not isinstance(data, dict):
                     return self.respond({"error": "Invalid request"}, status=400)
+                if self.path == "/api/vps/action":
+                    if vps is None:
+                        return self.respond({"error": "VPS monitor unavailable"}, status=503)
+                    return self.respond(vps.action(data))
+                if not isinstance(data.get("id"), str):
+                    return self.respond({"error": "Invalid agent ID"}, status=400)
                 return self.respond(monitor.reply(data["id"], data.get("message")))
-            except (ValueError, UnicodeError):
-                return self.respond({"error": "Invalid JSON request"}, status=400)
+            except (ValueError, UnicodeError) as error:
+                return self.respond({"error": str(error)}, status=400)
             except ReplyError as error:
                 return self.respond({"error": str(error)}, status=409)
-            except OSError:
-                return self.respond({"error": "Reply unavailable"}, status=503)
+            except (OSError, subprocess.SubprocessError):
+                return self.respond({"error": "Operacja niedostępna lub przekroczono limit czasu. Sprawdź uprawnienia i stan zasobu."}, status=503)
 
         def do_GET(self):
             if not self.authorize():
@@ -79,6 +88,10 @@ def handler_for(monitor, access=None):
                 if url.path in ASSETS:
                     filename, content_type = ASSETS[url.path]
                     return self.respond((WEB_ROOT / filename).read_bytes(), content_type)
+                if url.path == "/api/vps":
+                    if vps is None:
+                        return self.respond({"error": "VPS monitor unavailable"}, status=503)
+                    return self.respond(vps.get())
                 if url.path == "/api/runs":
                     return self.respond(monitor.scan())
                 if url.path == "/api/details":
@@ -101,6 +114,8 @@ def handler_for(monitor, access=None):
 
 
 def serve(monitor, port):
-    with ThreadingHTTPServer(("127.0.0.1", port), handler_for(monitor)) as server:
+    vps = VPSMonitor()
+    vps.start()
+    with ThreadingHTTPServer(("127.0.0.1", port), handler_for(monitor, vps=vps)) as server:
         print(f"OMX Monitor: http://127.0.0.1:{port}", flush=True)
         server.serve_forever()
