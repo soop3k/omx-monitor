@@ -261,6 +261,20 @@ function agentBrief(agent) {
   return panel;
 }
 
+function skillLabel(agent) {
+  const skills = agent.used_skills || [];
+  const label = node("div", "skill-label");
+  label.append(node("strong", "", "Used Skills:"));
+  const names = skills.map(skill => skill.name);
+  const value = names.length ? names.slice(0, 3).join(", ") + (names.length > 3 ? " +" + (names.length - 3) : "") : "—";
+  const detail = names.length ? names.join(", ") : (agent.path ? "Brak dowodu użycia w logu" : "Brak powiązanego logu");
+  const display = node("span", "", value);
+  display.title = detail;
+  label.title = detail;
+  label.append(display);
+  return label;
+}
+
 function agentRow(agent) {
   const selected = agent.id === state.agentId;
   const row = button("", () => selectAgent(agent.id));
@@ -273,7 +287,7 @@ function agentRow(agent) {
   const identity = node("div", "agent-row-identity");
   identity.append(node("strong", "", agent.name), node("small", "", agent.role || "Agent"));
   row.append(marker, identity, node("small", "agent-row-status", STATUS[status] || status),
-    node("span", "agent-chevron", "›"));
+    node("span", "agent-chevron", "›"), skillLabel(agent));
   row.title = agent.status_source || STATUS[status] || status;
   return row;
 }
@@ -312,6 +326,7 @@ function liveCard(agent) {
   const current = newlySpawned ? "Uruchomienie zapisane — oczekuje na dane z logu." : activity.compact(activity.summary(agent), 180);
   card.append(heading, node("p", "live-compact-goal", goal));
   if (current !== goal) card.append(node("p", "live-compact-current", current));
+  card.append(skillLabel(agent));
   const last = activity.timestamp(agent.last);
   const started = activity.timestamp(agent.start);
   const now = Date.now() / 1000;
@@ -418,6 +433,7 @@ function renderDetailHeader(agent) {
   $("workspace").classList.toggle("detail-open", Boolean(agent));
   if (!agent) return;
   $("detail-title").textContent = "Details / " + agent.name;
+  $("detail-skill-label").replaceChildren(skillLabel(agent));
   renderDetailTabs();
   $("detail-summary").replaceChildren(detailSummary(agent));
   $("detail-skills").replaceChildren(skillsPanel(agent, true));
