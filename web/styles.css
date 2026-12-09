@@ -148,3 +148,5 @@ main { min-width: 0; padding: 22px; }
 .chart-cpu { stroke: var(--accent); }
 .legend-ram { color: var(--amber); }
 .legend-cpu { color: var(--accent); }
+
+.process-path { max-width: 380px; white-space: normal; overflow-wrap: anywhere; }
