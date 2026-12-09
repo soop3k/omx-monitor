@@ -1,9 +1,12 @@
-"""Small localhost-only HTTP adapter; no arbitrary file serving."""
+"""Loopback HTTP adapter with optional authenticated HTTPS proxy access."""
 
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+
+from .access import Access
+from .reply import ReplyError
 
 WEB_ROOT = Path(__file__).resolve().parent.parent / "web"
 ASSETS = {
@@ -13,12 +16,16 @@ ASSETS = {
 }
 
 
-def handler_for(monitor):
+def handler_for(monitor, access=None):
+    access = access if access is not None else Access()
+
     class Handler(BaseHTTPRequestHandler):
-        def respond(self, body, content_type="application/json", status=200):
+        def respond(self, body, content_type="application/json", status=200, challenge=False):
             if not isinstance(body, bytes):
                 body = json.dumps(body, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
+            if challenge:
+                self.send_header("WWW-Authenticate", 'Basic realm="OMX Monitor", charset="UTF-8"')
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
@@ -29,10 +36,43 @@ def handler_for(monitor):
             self.end_headers()
             self.wfile.write(body)
 
+        def authorize(self):
+            if not access.expected_origin(self.headers):
+                self.respond({"error": "Forbidden: configure the HTTPS origin and preserve Host at the proxy."}, status=403)
+                return False
+            if not access.authenticated(self.headers):
+                self.respond({"error": "Authentication required"}, status=401, challenge=True)
+                return False
+            return True
+
+        def do_POST(self):
+            if not self.authorize():
+                return
+            if not access.can_post(self.headers):
+                return self.respond({"error": "Origin rejected"}, status=403)
+            if self.path != "/api/reply":
+                return self.respond({"error": "Not found"}, status=404)
+            if self.headers.get_content_type() != "application/json" or self.headers.get("Transfer-Encoding"):
+                return self.respond({"error": "Expected JSON"}, status=415)
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 32000:
+                    return self.respond({"error": "Invalid body length"}, status=413)
+                self.connection.settimeout(10)
+                data = json.loads(self.rfile.read(length))
+                if not isinstance(data, dict) or not isinstance(data.get("id"), str):
+                    return self.respond({"error": "Invalid request"}, status=400)
+                return self.respond(monitor.reply(data["id"], data.get("message")))
+            except (ValueError, UnicodeError):
+                return self.respond({"error": "Invalid JSON request"}, status=400)
+            except ReplyError as error:
+                return self.respond({"error": str(error)}, status=409)
+            except OSError:
+                return self.respond({"error": "Reply unavailable"}, status=503)
+
         def do_GET(self):
-            host = self.headers.get("Host", "").split(":")[0]
-            if host not in {"127.0.0.1", "localhost"} or self.headers.get("Sec-Fetch-Site") == "cross-site":
-                return self.respond({"error": "Forbidden"}, status=403)
+            if not self.authorize():
+                return
             url = urlparse(self.path)
             query = parse_qs(url.query)
             try:
