@@ -7,7 +7,7 @@ const state = {
   snapshot: { runs: [] }, runId: null, agentId: null,
   paused: false, loading: false, detailLoading: false,
   replying: false,
-  detail: null, tail: true, offset: 0, limit: 100, detailSeq: 0,
+  detail: null, detailTab: "overview", tail: true, offset: 0, limit: 100, detailSeq: 0,
 };
 
 const STATUS = {
@@ -74,7 +74,9 @@ function empty(message) {
 
 function resetDetails() {
   state.agentId = null;
+  state.detailTab = "overview";
   state.detail = null;
+  $("filter").value = "messages";
   state.detailLoading = false;
   state.detailSeq++;
   $("reply-message").value = "";
@@ -94,7 +96,6 @@ function selectAgent(agentId) {
   state.offset = 0;
   $("chat").textContent = "Wczytywanie…";
   render();
-  fetchDetails(true);
 }
 
 // Sidebar and session summary
@@ -141,15 +142,16 @@ function renderOverview(run) {
   }
   const heading = node("div", "section-title");
   heading.append(node("h2", "", run.title), node("span", "pill " + (run.active ? "running" : "offline"), run.active ? "Sesja uruchomiona" : "Offline"));
-  const known = run.agents.filter(agent => typeof agent.tokens?.total_tokens === "number");
+  const usage = run.token_usage || {};
+  const measured = usage.coverage?.total_tokens || 0;
   const started = run.agents.map(agent => agent.start).filter(Boolean);
   const elapsed = started.length ? duration((run.active ? Date.now() / 1000 : run.last) - Math.min(...started)) : "—";
   const metrics = node("div", "metrics");
   metrics.append(
     metric("Agenci / wątki", run.agents.length),
     metric("Praca / oczekiwanie", run.active ? run.agents.filter(agent => AgentActivity.active(agent)).length + " / " + run.agents.filter(agent => ["waiting", "idle", "blocked"].includes(agent.display_status)).length : "0 / 0", run.agents.filter(agent => agent.display_status === "stale").length + " bez aktualnej aktywności"),
-    metric("Tokeny narastająco", known.length ? formatNumber(known.reduce((sum, agent) => sum + agent.tokens.total_tokens, 0)) : "—",
-      known.length + "/" + run.agents.length + " z pomiarem · nie kredyty"),
+    metric("Tokeny tej sesji", formatNumber(usage.total_tokens),
+      measured + "/" + (usage.thread_count ?? run.agents.length) + " wątków z pomiarem · nie kredyty"),
     metric("Czas od pierwszego wątku", elapsed)
   );
   overview.append(heading, node("p", "path", run.cwd), node("p", "path", run.id + " · " + run.evidence.join(", ")), metrics);
@@ -265,7 +267,7 @@ function agentCard(agent, run, byId) {
   const parent = parentLabel(agent, byId);
   card.append(heading);
   if (parent) card.append(node("small", "parent-label", parent));
-  card.append(agentBrief(agent));
+  card.append(agentBrief(agent), skillsPanel(agent, false));
 
   const now = Date.now() / 1000;
   const started = activity.timestamp(agent.start);
@@ -288,7 +290,7 @@ function liveCard(agent, byId) {
   card.append(heading);
   const parent = parentLabel(agent, byId);
   if (parent) card.append(node("small", "parent-label", parent));
-  card.append(agentBrief(agent));
+  card.append(agentBrief(agent), skillsPanel(agent, false));
   const steps = agent.progress?.plan || [];
   const completed = steps.filter(step => step.status === "completed").length;
   if (steps.length) card.append(node("small", "muted", "Plan: " + completed + "/" + steps.length + " etapów zakończonych"));
@@ -333,29 +335,89 @@ function limitLabel(value) {
   return value.used_percent + "% wykorzystane" + (value.resets_at ? " · reset " + formatDate(value.resets_at) : "");
 }
 
+function skillsPanel(agent, expanded) {
+  const panel = node("div", "used-skills");
+  const skills = agent.used_skills || [];
+  panel.append(node("strong", "brief-label", "Used Skills" + (skills.length ? " · " + skills.length : "")));
+  if (!skills.length) {
+    panel.append(node("small", "", agent.path ? "Brak potwierdzenia w logu" : "Brak powiązanego logu"));
+    return panel;
+  }
+  const chips = node("div", "skill-chips");
+  for (const skill of expanded ? skills : skills.slice(0, 3)) {
+    const chip = node("span", "skill-chip", skill.name);
+    chip.title = (skill.sources || []).map(source => source === "injected" ? "Treść w kontekście" : "Odczyt SKILL.md").join(" / ");
+    chips.append(chip);
+  }
+  if (!expanded && skills.length > 3) chips.append(node("small", "", "+" + (skills.length - 3)));
+  panel.append(chips);
+  if (expanded) {
+    for (const skill of skills) {
+      const row = node("div", "skill-evidence");
+      row.append(node("strong", "", skill.name),
+        node("small", "", (skill.sources || []).map(source => source === "injected" ? "Załadowany do kontekstu" : "Odczyt SKILL.md").join(" · ")),
+        node("small", "", "Pierwsze wykrycie: " + formatDate(skill.first)),
+        node("small", "", "Ostatnie wykrycie: " + formatDate(skill.last)));
+      for (const path of skill.paths || []) row.append(node("small", "path", path));
+      panel.append(row);
+    }
+    panel.append(node("small", "", "Dowody z logu tego agenta, nie katalog dostępnych skilli. Odczyt nie dowodzi wykonania wszystkich instrukcji."));
+  }
+  return panel;
+}
+
+function renderDetailTabs() {
+  for (const button of document.querySelectorAll("[data-detail-tab]")) {
+    const selected = button.dataset.detailTab === state.detailTab;
+    button.setAttribute("aria-pressed", String(selected));
+    $("detail-" + button.dataset.detailTab).hidden = !selected;
+  }
+}
+
+function selectDetailTab(tab) {
+  state.detailTab = tab;
+  renderDetailTabs();
+  if (tab === "logs") {
+    renderDetail();
+    fetchDetails(true);
+  }
+}
+
+function detailSummary(agent) {
+  const panel = node("div", "detail-summary");
+  panel.append(pill(AgentActivity.status(agent), agent.status_source), agentBrief(agent));
+  const stats = node("div", "detail-stats");
+  const steps = agent.progress?.plan || [];
+  stats.append(metric("Tokeny agenta", formatNumber(agent.tokens?.total_tokens)),
+    metric("Used Skills", (agent.used_skills || []).length || "—"));
+  if (steps.length) stats.append(metric("Plan", steps.filter(step => step.status === "completed").length + "/" + steps.length));
+  panel.append(stats);
+  if (agent.progress?.last_error) panel.append(progressRow("Ostatni zapisany błąd (może być historyczny)", agent.progress.last_error, "error"));
+  return panel;
+}
+
 function renderDetailHeader(agent) {
   $("details").hidden = !agent;
   $("workspace").classList.toggle("detail-open", Boolean(agent));
   if (!agent) return;
   $("detail-title").textContent = "Details / " + agent.name;
+  renderDetailTabs();
+  $("detail-summary").replaceChildren(detailSummary(agent));
+  $("detail-skills").replaceChildren(skillsPanel(agent, true));
   $("detail-progress").replaceChildren(progressPanel(agent, true));
   const reason = agent.reply_reason;
   $("reply-message").disabled = Boolean(reason) || state.replying;
   $("reply-send").disabled = Boolean(reason) || state.replying;
   $("reply-hint").textContent = reason || (agent.reply_via ? "Przez " + agent.reply_via + " — Orchestrator musi przekazać wiadomość subagentowi." : "Bezpośrednio do terminala Codexa. Panel nie może mieć otwartego menu ani szkicu.");
   $("detail-meta").textContent = agent.id + " · " + (agent.model || "model nieznany");
-  const rate = agent.limits || {};
-  const credit = rate.credits;
-  const balance = credit?.unlimited ? "bez limitu" : credit?.balance != null ? credit.balance + " (saldo konta)" : "brak danych";
-  $("usage").textContent = [
-    "Input " + formatNumber(agent.tokens?.input_tokens),
-    "cached " + formatNumber(agent.tokens?.cached_input_tokens),
-    "output " + formatNumber(agent.tokens?.output_tokens),
-    "reasoning " + formatNumber(agent.tokens?.reasoning_output_tokens),
-    "Źródło: " + (agent.usage_source || "—"),
-    "Limity konta: " + limitLabel(rate.primary) + " / " + limitLabel(rate.secondary),
-    "Kredyty: " + balance,
-  ].join(" · ");
+  const tokens = agent.tokens || {};
+  const grid = node("div", "detail-stats");
+  grid.append(metric("Łącznie", formatNumber(tokens.total_tokens)),
+    metric("Wejście", formatNumber(tokens.input_tokens)),
+    metric("Wyjście", formatNumber(tokens.output_tokens)),
+    metric("Cached input", formatNumber(tokens.cached_input_tokens), "część wejścia"),
+    metric("Reasoning", formatNumber(tokens.reasoning_output_tokens), "część wyjścia"));
+  $("usage").replaceChildren(grid, node("small", "", "Wyłącznie wątek tego agenta. Źródło: " + (agent.usage_source || "brak danych") + " · nie kredyty konta."));
 }
 
 function renderDetail() {
@@ -437,7 +499,7 @@ async function refresh() {
     $("connection").textContent = "● " + new Date().toLocaleTimeString("pl-PL");
     $("connection").classList.remove("error");
     render();
-    if (state.agentId && state.tail) fetchDetails();
+    if (state.agentId && state.tail && state.detailTab === "logs") fetchDetails();
   } catch (error) {
     $("connection").textContent = "Offline: " + error.message;
     $("connection").classList.add("error");
@@ -479,6 +541,9 @@ $("reply-form").onsubmit = async event => {
   }
 };
 
+for (const tab of document.querySelectorAll("[data-detail-tab]")) {
+  tab.onclick = () => selectDetailTab(tab.dataset.detailTab);
+}
 $("close").onclick = () => { resetDetails(); render(); };
 $("older").onclick = () => {
   state.tail = false;
