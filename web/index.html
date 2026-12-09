@@ -33,6 +33,7 @@
             <div class="section-title"><h2 id="detail-title">Details</h2><button id="close" aria-label="Zamknij szczegóły">✕</button></div>
             <p id="detail-meta" class="muted"></p>
             <div id="usage" class="usage"></div>
+            <div id="detail-progress" class="progress"></div>
             <div class="controls">
               <select id="filter" aria-label="Rodzaj zdarzeń">
                 <option value="all">Wszystko</option>
@@ -45,6 +46,12 @@
             </div>
           </div>
           <div id="chat" class="chat" tabindex="0"></div>
+          <form id="reply-form" class="reply">
+            <label for="reply-message">Odpowiedz agentowi</label>
+            <input id="reply-message" type="text" maxlength="4000" placeholder="Wpisz wiadomość…" autocomplete="off">
+            <div class="controls"><button id="reply-send" type="submit">Wyślij do Codexa</button><small id="reply-hint"></small></div>
+            <p id="reply-status" role="status" class="muted"></p>
+          </form>
         </section>
       </div>
     </main>
