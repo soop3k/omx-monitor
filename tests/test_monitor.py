@@ -9,6 +9,7 @@ from urllib.error import HTTPError
 from urllib.request import urlopen
 from unittest.mock import patch
 
+from monitor.access import Access
 from monitor.discovery import discover
 from monitor.http import handler_for
 from monitor.service import Monitor
@@ -64,6 +65,9 @@ class MonitorTest(unittest.TestCase):
         self.assertEqual(len(agent["entries"]), 4)
         self.assertEqual(agent["summary"], "API ready")
         self.assertEqual(agent["task"], "Build API")
+        self.assertEqual(agent["progress"]["tools_started"], 1)
+        self.assertEqual(agent["progress"]["tools_finished"], 1)
+        self.assertIn("api.py", agent["progress"]["last_result"])
 
     def test_unknown_usage_is_not_zero(self):
         path = self.rollout(self.root, "missing", with_tokens=False)
@@ -101,7 +105,7 @@ class MonitorTest(unittest.TestCase):
         monitor.snapshot = {"runs": []}
         import time
         monitor.scanned_at = time.time()
-        server = ThreadingHTTPServer(("127.0.0.1", 0), handler_for(monitor))
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler_for(monitor, Access(self.root / "no-access.json")))
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(server.server_close)
