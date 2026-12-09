@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .discovery import discover, process_scan, runtime_key, team_workers
 from .transcript import TranscriptReader
+from .reply import ReplyError, reply_reason, send_reply
 
 
 def collect_agents(homes, processes, openfiles, reader, days, now):
@@ -177,6 +178,7 @@ class RunGrouper:
                 else:
                     status, source = "offline", "no live process matched"
                 agent.update(display_status=status, status_source=source)
+                agent['reply_reason'] = reply_reason(agent)
             group["agents"].sort(key=lambda agent: (
                 bool(agent.get("parent")), agent.get("start") or 0, agent["name"],
             ))
@@ -214,6 +216,24 @@ class Monitor:
             }
             self.scanned_at = time.time()
             return self.snapshot
+
+    def reply(self, agent_id, message):
+        with self.lock:
+            agents = [
+                agent for run in self.scan(force=True)["runs"] for agent in run["agents"]
+                if agent["id"] == agent_id
+            ]
+            if len(agents) != 1:
+                raise ReplyError("Nie można jednoznacznie odnaleźć agenta.")
+            agent = agents[0]
+            # Multiple root transcripts open in the same process make its active thread ambiguous.
+            siblings = [
+                item for run in self.snapshot["runs"] for item in run["agents"]
+                if item.get("pid") == agent.get("pid") and not item.get("parent")
+            ]
+            if len(siblings) != 1:
+                raise ReplyError("Nie można jednoznacznie ustalić aktywnego wątku.")
+            return send_reply(agent, message)
 
     def details(self, agent_id, offset=0, limit=100, tail=False):
         with self.lock:
