@@ -22,7 +22,9 @@ const AgentActivity = (() => {
   function compact(value, limit = 160) {
     const text = String(value || "").replace(/\s+/g, " ").trim();
     if (text.length <= limit) return text;
-    return text.slice(0, limit - 1).replace(/\s+\S*$/, "") + "…";
+    const prefix = text.slice(0, limit - 1);
+    const boundary = prefix.lastIndexOf(" ");
+    return (boundary > limit / 2 ? prefix.slice(0, boundary) : prefix) + "…";
   }
 
   function recentActions(agent, now = Date.now() / 1000) {
