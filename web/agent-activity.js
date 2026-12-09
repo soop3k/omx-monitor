@@ -92,12 +92,13 @@ const AgentActivity = (() => {
 
   function specific(action) {
     return Boolean(action && (action.command || action.files?.length ||
-      !["command", "tool"].includes(action.kind)));
+      !["command", "tool", "poll"].includes(action.kind)) && action.kind !== "poll");
   }
 
   function latestUpdate(agent) {
     const update = agent.progress?.updates?.at(-1);
-    return compact(update?.text || agent.summary, 240);
+    const value = compact(update?.text || agent.summary, 240);
+    return /\btools\.\w+\s*\(|^\s*(?:const|let|var)\s+\w+\s*=|^<(?:skill|skills)\b/i.test(value) ? "" : value;
   }
 
   function phaseSummary(action) {
@@ -137,12 +138,9 @@ const AgentActivity = (() => {
       if (agent.brief?.current) return compact(agent.brief.current, 240);
       const step = agent.progress?.plan?.find(item => item.status === "in_progress");
       if (step?.step) return compact(step.step, 240);
-      if (update && !/\btools\.\w+\s*\(|^\s*(?:const|let|var)\s+\w+\s*=/.test(update)) return update;
+      if (update && (!lastSpecific || timestamp(latest?.time) >= timestamp(lastSpecific.time))) return update;
       if (pending && (!recent || timestamp(pending.time) >= timestamp(recent.time))) {
         return phaseSummary(pending);
-      }
-      if (latest && update && (!lastSpecific || timestamp(latest.time) >= timestamp(lastSpecific.time))) {
-        return update;
       }
       if (lastSpecific) {
         return "Ostatni etap: " + phaseSummary(lastSpecific);
