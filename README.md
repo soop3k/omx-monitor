@@ -54,6 +54,33 @@ location / {
 
 Validate and reload Nginx after editing. Redirect HTTP to HTTPS; never send passwords over plain public HTTP. If the proxy is in a container, its loopback is not the VPS loopback: use a host-network or otherwise secured loopback proxy. For internet access prefer an IP allowlist, VPN or an additional identity-aware proxy and rate limiting. Do not remove the application's Host checks or bind its HTTP server to all interfaces. If you have no public reverse proxy, use the SSH tunnel instead.
 
+### Passwordless Caddy access (trusted IP only)
+
+If Caddy runs directly on the same host and receives client connections directly, you can avoid the password prompt by allowing your trusted public IP. Replace the documentation IP and example domain with your actual values:
+
+```bash
+python3 -m monitor.access https://omx.example.com --allow-ip 203.0.113.10
+sudo systemctl restart omx-monitor
+```
+
+```caddyfile
+omx.example.com {
+    @trusted remote_ip 203.0.113.10
+    handle @trusted {
+        reverse_proxy 127.0.0.1:8765 {
+            header_up Host {http.request.host}
+            header_up X-Forwarded-Proto {scheme}
+            header_up X-OMX-Client-IP {http.request.remote.host}
+        }
+    }
+    handle {
+        respond "Forbidden" 403
+    }
+}
+```
+
+Caddy must overwrite the client IP header rather than accept it from the browser. Never use an unrestricted allowlist. If Caddy is behind a CDN or another proxy, the peer IP is not your browser's IP; use a VPN/SSH tunnel or configure trusted proxy handling separately. Local loopback access remains passwordless in IP mode. To switch back to Basic authentication, rerun the configuration without --allow-ip.
+
 ## Conversation replies and summaries
 
 Open Details, enter a one-line message, and confirm Send. The server rescans the actual session and checks the live foreground process, open transcript, tmux socket, panel ID and TTY. It sends a bracketed paste followed by Enter to a uniquely mapped idle Codex pane. Delivery is a terminal action, not an API acknowledgment. Do not use it while another person is typing, while the terminal is on an approval screen or when a different native thread is selected in the Codex UI. Native subagents without their own independent pane, busy or ambiguous sessions and approval prompts are not supported. Never retry a partially failed send blindly.
