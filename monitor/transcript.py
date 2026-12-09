@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 from .activity import Activity
+from .skill_usage import SkillUsage
 from .common import number, obj, parse_time, redact, shorten, text
 
 TOKEN_KEYS = (
@@ -64,6 +65,7 @@ class Transcript:
         self.updates = []
         self.plan = []
         self.activity = Activity()
+        self.skill_usage = SkillUsage()
 
     def add(self, timestamp, kind, value):
         value = redact(value)
@@ -76,6 +78,8 @@ class Transcript:
             self.entries.append(entry)
 
     def message(self, timestamp, role, value, recorded=True):
+        if role in {"user", "developer", "system"}:
+            self.skill_usage.injection(value, timestamp)
         if role == "user":
             goal = user_goal(value)
             if goal:
@@ -128,7 +132,9 @@ class Transcript:
 
     def response(self, timestamp, payload):
         kind = payload.get("type")
-        if kind == "message" and payload.get("role") in {"user", "assistant", "tool"}:
+        if kind == "message" and payload.get("role") in {"developer", "system"}:
+            self.skill_usage.injection(text(payload.get("content")), timestamp)
+        elif kind == "message" and payload.get("role") in {"user", "assistant", "tool"}:
             self.message(timestamp, payload["role"], text(payload.get("content")))
         elif kind in TOOL_CALLS:
             self.tools_started += 1
@@ -146,6 +152,7 @@ class Transcript:
                 except ValueError:
                     pass
             self.activity.begin(name, argument, call_id, timestamp)
+            self.skill_usage.begin(name, argument, call_id)
             if call_id:
                 self.pending[call_id] = self.tool
             self.add(timestamp, "tool_call", f"{name}\n{argument}")
@@ -154,6 +161,7 @@ class Transcript:
             call = self.pending.pop(payload.get("call_id"), None)
             output = text(payload.get("output") or payload.get("content"))
             self.activity.complete(payload.get("call_id"), output, timestamp)
+            self.skill_usage.complete(payload.get("call_id"), output, timestamp)
             self.last_result = shorten(redact((call + " → " if call else "") + output), 600)
             self.add(timestamp, "tool_output", output)
 
@@ -221,6 +229,7 @@ class Transcript:
             "usage_source": "cumulative" if self.cumulative else ("response records" if self.usage_records else None),
             "limits": self.limits, "malformed": self.malformed, "path": str(path),
             "turns": self.turns, "recent": self.recent,
+            "used_skills": self.skill_usage.snapshot(),
             "progress": {
                 "tools_started": self.tools_started, "tools_finished": self.tools_finished,
                 "last_result": self.last_result, "last_error": self.last_error,
