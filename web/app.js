@@ -344,7 +344,7 @@ function renderDetailHeader(agent) {
   const reason = agent.reply_reason;
   $("reply-message").disabled = Boolean(reason) || state.replying;
   $("reply-send").disabled = Boolean(reason) || state.replying;
-  $("reply-hint").textContent = reason || "Wysyłanie do terminala Codexa, nie do ukrytego wątku. Upewnij się, że panel nie ma otwartego menu ani szkicu.";
+  $("reply-hint").textContent = reason || (agent.reply_via ? "Przez " + agent.reply_via + " — Orchestrator musi przekazać wiadomość subagentowi." : "Bezpośrednio do terminala Codexa. Panel nie może mieć otwartego menu ani szkicu.");
   $("detail-meta").textContent = agent.id + " · " + (agent.model || "model nieznany");
   const rate = agent.limits || {};
   const credit = rate.credits;
@@ -453,7 +453,8 @@ $("reply-form").onsubmit = async event => {
   const agent = currentAgent();
   const message = $("reply-message").value.trim();
   if (!agent || agent.reply_reason || !message || state.replying) return;
-  if (!window.confirm("Wyślij tę wiadomość do panelu Codexa agenta: " + agent.name + "?")) return;
+  const destination = agent.reply_via ? agent.name + " przez " + agent.reply_via : agent.name;
+  if (!window.confirm("Wyślij tę wiadomość do: " + destination + "?")) return;
   state.replying = true;
   renderDetailHeader(agent);
   $("reply-status").textContent = "Wysyłanie…";
