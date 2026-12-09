@@ -13,6 +13,7 @@ port="${2:-8765}"
 username="$(id -un)"
 python="$(command -v python3)"
 unit_name="omx-monitor.service"
+public_origin="${3:-}"
 
 if [[ ! "$port" =~ ^[0-9]{1,5}$ ]] || (( 10#$port < 1 || 10#$port > 65535 )); then
     echo "Invalid TCP port: $port" >&2
@@ -37,6 +38,11 @@ done
 }
 command -v systemctl >/dev/null
 command -v sudo >/dev/null
+
+# Optional HTTPS login setup. Prompt once, store a salted hash, and reuse at boot.
+if [[ -n "$public_origin" ]]; then
+    (cd -- "$app_dir" && "$python" -m monitor.access "$public_origin" --username admin)
+fi
 
 unit="$(mktemp)"
 trap 'rm -f -- "$unit"' EXIT
