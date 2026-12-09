@@ -48,10 +48,9 @@ configure_login() {
     "$PYTHON" -m monitor.access "${args[@]}"
 }
 
-install_service() {
-    local unit
+install_service() (
     unit="$(mktemp)"
-    trap 'rm -f -- "$unit"' RETURN
+    trap 'rm -f -- "$unit"' EXIT
 
     cat > "$unit" <<EOF
 [Unit]
@@ -77,9 +76,7 @@ EOF
     sudo systemctl daemon-reload
     sudo systemctl enable "$SERVICE"
     sudo systemctl restart "$SERVICE"
-    rm -f -- "$unit"
-    trap - RETURN
-}
+)
 
 configure_login
 install_service
