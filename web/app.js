@@ -247,16 +247,25 @@ function parentLabel(agent, byId) {
   return children.length ? "Orchestrator · " + children.length + " subagentów" : "";
 }
 
+function agentBrief(agent) {
+  const panel = node("div", "agent-brief");
+  const goal = node("div", "brief-goal");
+  goal.append(node("strong", "brief-label", "Cel agenta"), node("p", "", AgentActivity.goal(agent)));
+  const current = node("div", "brief-current");
+  current.append(node("strong", "brief-label", "Co robi teraz"), node("p", "", AgentActivity.summary(agent)));
+  panel.append(goal, current);
+  return panel;
+}
+
 function agentCard(agent, run, byId) {
   const activity = AgentActivity;
   const card = node("article", "agent compact-agent" + (agent.id === state.agentId ? " selected" : ""));
   const heading = node("div", "section-title");
   heading.append(agentHeading(agent), pill(activity.status(agent), agent.status_source));
-  const summary = node("p", "compact-summary", activity.summary(agent));
   const parent = parentLabel(agent, byId);
   card.append(heading);
   if (parent) card.append(node("small", "parent-label", parent));
-  card.append(summary);
+  card.append(agentBrief(agent));
 
   const now = Date.now() / 1000;
   const started = activity.timestamp(agent.start);
@@ -279,12 +288,9 @@ function liveCard(agent, byId) {
   card.append(heading);
   const parent = parentLabel(agent, byId);
   if (parent) card.append(node("small", "parent-label", parent));
-  card.append(node("p", "live-summary", activity.summary(agent)));
-
-  const task = activity.compact(agent.delegated_task || agent.task, 110);
-  if (task) card.append(node("p", "live-task", "Cel: " + task));
+  card.append(agentBrief(agent));
   const actions = agent.progress?.activity?.timeline || [];
-  const recent = actions.slice(-3).reverse();
+  const recent = actions.filter(action => action.command || action.files?.length || !["command", "tool"].includes(action.kind)).slice(-3).reverse();
   if (recent.length) {
     const list = node("div", "live-timeline");
     for (const action of recent) {
