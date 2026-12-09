@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .discovery import discover, process_scan, runtime_key, team_workers
 from .transcript import TranscriptReader
+from .brief import Briefs
 from .reply import ReplyError, reply_reason, send_reply, validate_message
 
 
@@ -263,6 +264,7 @@ class Monitor:
     def __init__(self, config):
         self.config = config
         self.reader = TranscriptReader()
+        self.briefs = Briefs()
         self.lock = threading.RLock()
         self.snapshot = None
         self.scanned_at = 0
@@ -289,6 +291,9 @@ class Monitor:
                 "runs": grouper.finish(now), "now": now,
                 "homes": sorted(map(str, homes)), "warnings": warnings, "days": self.config.days,
             }
+            self.briefs.enrich(self.snapshot["runs"])
+            self.snapshot["summary_mode"] = "ai" if self.briefs.config else "local"
+            self.snapshot["summary_error"] = self.briefs.error
             self.scanned_at = time.time()
             return self.snapshot
 
