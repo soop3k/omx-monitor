@@ -120,6 +120,13 @@ const VPS = (() => {
     return svg;
   }
 
+  function processLabel(row) {
+    const label = node("div");
+    label.append(node("strong", "", row.name));
+    if (row.cwd) label.append(node("p", "muted process-path", row.cwd));
+    return label;
+  }
+
   function render() {
     const data = view.data;
     if (!data?.memory) return;
@@ -146,10 +153,10 @@ const VPS = (() => {
     $("vps-chart").replaceChildren(historyChart(data.history || []));
     $("vps-sample").textContent = "Ostatni pomiar: " + formatDate(data.time) + " · historia od startu monitora, do 30 min";
     const query = $("process-search").value.toLowerCase();
-    const rows = data.processes.filter(row => (row.name + " " + row.pid).toLowerCase().includes(query));
+    const rows = data.processes.filter(row => (row.name + " " + row.pid + " " + (row.cwd || "")).toLowerCase().includes(query));
     rows.sort((a, b) => (b[view.sort] ?? -1) - (a[view.sort] ?? -1));
     $("vps-processes").replaceChildren(table(["PID", "Proces", "UID", "RAM RSS", "% RAM", "CPU", "Akcje"], rows.map(row => [
-      row.pid, row.name, row.uid, size(row.rss), (percent(row.rss, memory.total) ?? "—") + "%",
+      row.pid, processLabel(row), row.uid, size(row.rss), (percent(row.rss, memory.total) ?? "—") + "%",
       row.cpu == null ? "—" : row.cpu + "%",
       actions(row.name + " (PID " + row.pid + ")", "pid:" + row.pid, {kind: "process", pid: row.pid, start: row.start}, row.can_stop)
     ])));
@@ -168,9 +175,11 @@ const VPS = (() => {
     try {
       view.data = await getJSON("/api/vps");
       render();
+      if (state.tab !== "vps") return;
       $("connection").textContent = "● " + new Date().toLocaleTimeString("pl-PL");
       $("connection").classList.remove("error");
     } catch (error) {
+      if (state.tab !== "vps") return;
       $("connection").textContent = "VPS offline: " + error.message;
       $("connection").classList.add("error");
     } finally {
