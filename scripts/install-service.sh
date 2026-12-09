@@ -39,9 +39,11 @@ done
 command -v systemctl >/dev/null
 command -v sudo >/dev/null
 
-# Optional HTTPS login setup. Prompt once, store a salted hash, and reuse at boot.
+# Set credentials once; preserve them on every subsequent installation.
 if [[ -n "$public_origin" ]]; then
-    (cd -- "$app_dir" && "$python" -m monitor.access "$public_origin" --username admin)
+    (cd -- "$app_dir" && "$python" -m monitor.access "$public_origin" --username admin --ensure)
+else
+    (cd -- "$app_dir" && "$python" -m monitor.access --username admin --ensure)
 fi
 
 unit="$(mktemp)"
