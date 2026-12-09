@@ -21,12 +21,43 @@ def unique_paths(values):
     return list(dict.fromkeys(redact(str(value)) for value in values if value))[:20]
 
 
+def command_text(data):
+    """Extract recorded shell commands from common exec argument shapes."""
+    for key in ("cmd", "command", "argv", "script"):
+        value = data.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
+        if isinstance(value, list) and all(isinstance(item, str) for item in value):
+            if len(value) >= 3 and value[0].rsplit("/", 1)[-1] in {"sh", "bash", "zsh"} and value[1] in {"-c", "-lc", "-cl"}:
+                return value[2]
+            return shlex.join(value)
+    for key in ("args", "arguments", "action", "input", "parameters"):
+        nested = data.get(key)
+        if isinstance(nested, dict):
+            command = command_text(nested)
+            if command:
+                return command
+        elif isinstance(nested, str):
+            parsed = arguments(nested)
+            if parsed:
+                command = command_text(parsed)
+                if command:
+                    return command
+    return ""
+
+
 def classify(name, raw):
     data = arguments(raw)
-    command = data.get("cmd") or data.get("command") or ""
-    if isinstance(command, list):
-        command = shlex.join(map(str, command))
-    command = str(command)
+    tool = name.rsplit(".", 1)[-1]
+    command = command_text(data)
+    if not command and tool in {"exec", "exec_command", "shell", "local_shell_call"}:
+        if isinstance(data.get("input"), str):
+            command = data["input"]
+        elif not data and not raw.lstrip().startswith(("{", "[")):
+            command = raw
+    code = data.get("code")
+    if not command and isinstance(code, str):
+        command = code
     patch = data.get("patch") or data.get("input") or raw
     paths = [a or b for a, b in PATCH_PATH.findall(str(patch))]
     explicit = [data[key] for key in ("path", "file_path", "filename") if isinstance(data.get(key), str)]
@@ -52,14 +83,21 @@ def classify(name, raw):
             words = []
         paths = unique_paths([word for word in words if CODE_PATH.fullmatch(word)] + explicit)
         result.update(command=shorten(redact(command), 400), files=paths)
-        if re.search(r"\b(?:pytest|unittest|jest|vitest|mvn\s+test|gradle\s+test|npm\s+(?:run\s+)?test|go\s+test|cargo\s+test)\b", command):
+        if re.search(r"\b(?:pytest|unittest|jest|vitest|playwright\s+test|mvn\s+(?:test|verify)|gradle\s+test|npm\s+(?:run\s+)?test|go\s+test|cargo\s+test)\b", command):
             result.update(kind="test", label="Uruchamia testy")
+        elif re.search(r"\bdocker(?:\s+compose)?\s+(?:ps|stats|logs|inspect)\b", command):
+            result.update(kind="inspect", label="Sprawdza kontenery Docker")
         elif re.search(r"\b(?:git\s+(?:diff|status|log|show)|rg|grep|cat|sed\s+-n|head|tail|find|ls)\b", command) and not re.search(r"(?<![<])>(?![=>])|\bsed\s+-i\b|\btee\b", command):
             result.update(kind="inspect", label="Analizuje kod lub pliki")
         elif re.search(r"\bsed\s+-i\b|\btee\b|(?<![<])>(?![=>])", command):
             result.update(kind="possible_edit", label="Polecenie może zapisywać pliki")
         else:
             result.update(kind="command", label="Wykonuje polecenie")
+    elif tool in {"exec", "exec_command", "shell", "local_shell_call"}:
+        description = data.get("description") or data.get("title")
+        result.update(kind="command", label="Wykonuje polecenie")
+        if isinstance(description, str):
+            result["command"] = shorten(redact(description), 160)
     elif explicit:
         result["files"] = unique_paths(explicit)
         if name in {"write_file", "edit_file", "replace_file", "create_file", "update_file"}:
