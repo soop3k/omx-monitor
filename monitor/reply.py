@@ -23,6 +23,8 @@ def validate_message(value):
 
 
 def reply_reason(agent):
+    if agent.get("parent"):
+        return "Natywny subagent wymaga przekazania wiadomości przez Orchestratora."
     if not agent.get("pid") or not agent.get("path"):
         return "Brak żywego procesu z otwartym transkryptem tego agenta."
     if agent.get("status") != "idle":
