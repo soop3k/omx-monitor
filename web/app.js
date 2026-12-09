@@ -3,6 +3,7 @@
 // State and formatting
 const $ = id => document.getElementById(id);
 const state = {
+  tab: "agents",
   snapshot: { runs: [] }, runId: null, agentId: null,
   paused: false, loading: false, detailLoading: false,
   replying: false,
@@ -421,10 +422,12 @@ async function fetchDetails(force = false) {
 }
 
 async function refresh() {
+  if (state.tab === "vps") return VPS.refresh();
   if (state.loading) return;
   state.loading = true;
   try {
     state.snapshot = await getJSON("/api/runs");
+    if (state.tab !== "agents") return;
     $("connection").textContent = "● " + new Date().toLocaleTimeString("pl-PL");
     $("connection").classList.remove("error");
     render();
@@ -491,6 +494,17 @@ $("pause").onclick = () => {
   $("pause").textContent = state.paused ? "Wznów" : "Wstrzymaj";
   if (!state.paused) refresh();
 };
+
+function selectTab(tab) {
+  state.tab = tab;
+  $("agents-view").hidden = tab !== "agents";
+  $("vps-view").hidden = tab !== "vps";
+  $("tab-agents").setAttribute("aria-pressed", String(tab === "agents"));
+  $("tab-vps").setAttribute("aria-pressed", String(tab === "vps"));
+  refresh();
+}
+$("tab-agents").onclick = () => selectTab("agents");
+$("tab-vps").onclick = () => selectTab("vps");
 
 refresh();
 setInterval(() => { if (!state.paused) refresh(); }, 4000);
