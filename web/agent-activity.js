@@ -69,8 +69,9 @@ const AgentActivity = (() => {
       plan: "Aktualizuje plan",
       command: "Wykonuje polecenie",
     };
-    const label = action.kind === "inspect" && action.label === "Sprawdza kontenery Docker" ? action.label : labels[action.kind] || action.label || "Operacja";
-    const command = compact(action.command, 75);
+    const label = ["cleanup", "docker", "build"].includes(action.kind) || action.label === "Sprawdza kontenery Docker"
+      ? action.label : labels[action.kind] || action.label || "Operacja";
+    const command = /\btools\.(?:exec_command|shell|exec)\s*\(/.test(action.command || "") ? "" : compact(action.command, 75);
     const detail = ["test", "command", "inspect", "possible_edit"].includes(action.kind)
       ? [subject, command && !command.includes(subject || "\\0") ? command : ""].filter(Boolean).join(" · ")
       : subject;
@@ -79,7 +80,11 @@ const AgentActivity = (() => {
   }
 
   function goal(agent) {
-    return compact(agent.delegated_task || agent.task, 200) || "Nie zapisano celu w logu.";
+    const raw = String(agent.delegated_task || agent.task || "").trim();
+    const ownership = /^You are the implementation owner for (.+?) only\./i.exec(raw);
+    if (ownership) return compact("Implementacja: " + ownership[1], 200);
+    const withoutEnvironment = raw.replace(/\s+(?:Work directly in|You are not alone;|You are not alone\.).*$/is, "");
+    return compact(withoutEnvironment, 200) || "Nie zapisano celu w logu.";
   }
 
   function specific(action) {
