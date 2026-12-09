@@ -19,6 +19,8 @@ test("short agent summary includes file and waiting state", () => {
   const agent = {display_status: "working", progress: {activity: {current: [{kind: "edit", files: ["src/main.py"]}]}}};
   assert.equal(activity.summary(agent), "Edytuje: main.py");
   assert.equal(activity.summary({...agent, display_status: "waiting"}), "Oczekuje na wynik subagentów");
+  assert.equal(activity.active({...agent, display_status: "stale"}), false);
+  assert.match(activity.summary({...agent, display_status: "stale"}), /Brak aktualnej aktywności/);
   assert.ok(activity.compact("x".repeat(300), 150).length <= 150);
 });
 
