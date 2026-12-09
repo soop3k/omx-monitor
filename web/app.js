@@ -13,7 +13,7 @@ const STATUS = {
   working: "Pracuje", idle: "Oczekuje", done: "Zakończony",
   completed: "Zakończony", blocked: "Blokada", failed: "Błąd",
   error: "Błąd", interrupted: "Przerwany", offline: "Offline",
-  unknown: "Nieznany", draining: "Kończy",
+  unknown: "Nieznany", draining: "Kończy", waiting: "Czeka na agentów", running: "Pracuje", busy: "Pracuje",
 };
 const EVENT_LABEL = {
   user: "Użytkownik / polecenie", assistant: "Agent",
@@ -146,7 +146,7 @@ function renderOverview(run) {
   const metrics = node("div", "metrics");
   metrics.append(
     metric("Agenci / wątki", run.agents.length),
-    metric("Praca wg logów", run.agents.filter(agent => agent.display_status === "working").length),
+    metric("Praca / oczekiwanie", run.agents.filter(agent => ["working", "running", "busy"].includes(agent.display_status)).length + " / " + run.agents.filter(agent => ["waiting", "idle", "blocked"].includes(agent.display_status)).length),
     metric("Tokeny narastająco", known.length ? formatNumber(known.reduce((sum, agent) => sum + agent.tokens.total_tokens, 0)) : "—",
       known.length + "/" + run.agents.length + " z pomiarem · nie kredyty"),
     metric("Czas od pierwszego wątku", elapsed)
@@ -161,14 +161,62 @@ function progressRow(label, value, kind = "") {
   return item;
 }
 
+const ACTION_OUTCOME = {
+  requested: "wywołane · bez wyniku", result_recorded: "wynik zapisany",
+  reported_success: "narzędzie zgłosiło sukces", exit_0: "kod wyjścia 0", error: "błąd",
+};
+
+function actionLine(action) {
+  const parts = [action.label];
+  if (action.files?.length) parts.push(action.files.join(", "));
+  if (action.command) parts.push(action.command);
+  if (action.outcome) parts.push(ACTION_OUTCOME[action.outcome] || action.outcome);
+  return parts.join(" · ");
+}
+
+function activityPanel(agent, expanded) {
+  const activity = agent.progress?.activity;
+  if (!activity) return null;
+  const panel = node("div", "activity");
+  const current = activity.current || [];
+  const active = ["working", "running", "busy", "waiting"].includes(agent.display_status);
+  const actions = active && current.length ? current : activity.last ? [activity.last] : [];
+  for (const action of actions) {
+    panel.append(progressRow(active && current.length ? "Aktualna akcja wg logu" : "Ostatnia akcja wg logu",
+      actionLine(action), action.outcome === "error" ? "error" : "pending"));
+  }
+  const files = (activity.files || []).filter(file => ["edit", "possible_edit"].includes(file.kind));
+  if (files.length) {
+    const fileBox = node("div", "file-box");
+    fileBox.append(node("strong", "", "Pliki objęte akcjami edycji"));
+    for (const file of files.slice(expanded ? -30 : -5).reverse()) {
+      const row = node("div", "file-row");
+      row.append(node("code", "", file.path), node("small", "", ACTION_OUTCOME[file.outcome] || file.outcome));
+      fileBox.append(row);
+    }
+    panel.append(fileBox);
+  }
+  if (expanded && activity.timeline?.length) {
+    const list = node("ul", "progress-list");
+    for (const action of activity.timeline.slice().reverse()) {
+      list.append(node("li", "", formatDate(action.time) + " — " + actionLine(action)));
+    }
+    panel.append(node("strong", "", "Oś ostatnich działań"), list);
+  }
+  return panel;
+}
+
 function progressPanel(agent, expanded = false) {
   const panel = node("div", "progress");
   const progress = agent.progress;
-  panel.append(progressRow("Zadanie", agent.task || "Brak danych"));
+  panel.append(progressRow("Zadanie", agent.delegated_task || agent.task || "Brak danych"));
+  if (agent.delegated_task && agent.task && agent.delegated_task !== agent.task) panel.append(progressRow("Ostatnia instrukcja", agent.task));
+  const activity = activityPanel(agent, expanded);
+  if (activity) panel.append(activity);
   panel.append(progressRow("Ostatni komunikat agenta", agent.summary || "Brak odpowiedzi"));
-  if (agent.pending?.length) {
+  if (!activity && agent.pending?.length) {
     panel.append(progressRow("Wywołania bez zapisanego wyniku", agent.pending.join("\n"), "pending"));
-  } else if (agent.tool) {
+  } else if (!activity && agent.tool) {
     panel.append(progressRow("Ostatnia akcja", agent.tool));
   }
   if (progress?.last_result) panel.append(progressRow("Ostatni wynik narzędzia", progress.last_result));
@@ -193,7 +241,7 @@ function agentCard(agent, run) {
   title.append(node("small", "", "· " + agent.role));
   heading.append(title, pill(agent.display_status || agent.status, agent.status_source));
   card.append(heading, progressPanel(agent));
-  const working = agent.display_status === "working" && run.active;
+  const working = ["working", "running", "busy", "waiting"].includes(agent.display_status) && run.active;
   const now = Date.now() / 1000;
   const elapsed = agent.start ? duration((working ? now : agent.last || agent.start) - agent.start) : "—";
   const footer = node("div", "agent-footer");
@@ -210,11 +258,66 @@ function agentCard(agent, run) {
 }
 
 function renderAgents(run) {
-  const agents = (run?.agents || []).filter(agent =>
-    matches($("agent-search").value, agent.name, agent.role, agent.task, agent.summary)
-  );
-  $("agents").replaceChildren(...agents.map(agent => agentCard(agent, run)));
-  if (!agents.length) $("agents").append(empty("Brak wątków pasujących do wyboru."));
+  const agents = run?.agents || [];
+  const byId = new Map(agents.map(agent => [agent.id, agent]));
+  const children = new Map();
+  for (const agent of agents) {
+    if (agent.parent && byId.has(agent.parent) && agent.parent !== agent.id) {
+      if (!children.has(agent.parent)) children.set(agent.parent, []);
+      children.get(agent.parent).push(agent);
+    }
+  }
+  const query = $("agent-search").value;
+  const visible = new Set(agents.filter(agent =>
+    matches(query, agent.name, agent.role, agent.task, agent.summary, agent.delegated_task)
+  ).map(agent => agent.id));
+  // Preserve the ancestors of matching workers, even when filtered.
+  for (const id of [...visible]) {
+    const seen = new Set([id]);
+    let parent = byId.get(id)?.parent;
+    while (parent && byId.has(parent) && !seen.has(parent)) {
+      seen.add(parent);
+      visible.add(parent);
+      parent = byId.get(parent).parent;
+    }
+  }
+  const rendered = new Set();
+  function branch(agent, depth) {
+    if (rendered.has(agent.id) || !visible.has(agent.id)) return null;
+    rendered.add(agent.id);
+    const wrapper = node("div", "agent-branch");
+    const descendants = children.get(agent.id) || [];
+    const label = depth === 0
+      ? (agent.parent ? "Wątek bez odnalezionego rodzica" : descendants.length ? "Agent nadrzędny / Orchestrator" : "Niezależny wątek / brak potwierdzonego powiązania")
+      : "Subagent · poziom " + depth;
+    wrapper.append(node("div", "branch-label", label), agentCard(agent, run));
+    if (descendants.length) {
+      const delegated = node("div", "delegated");
+      const count = descendants.filter(item => ["working", "running", "busy"].includes(item.display_status)).length;
+      const waiting = descendants.filter(item => ["waiting", "idle", "blocked"].includes(item.display_status)).length;
+      delegated.append(node("div", "branch-label", "Delegowane zadania: " + descendants.length + " · pracuje " + count + " · oczekuje " + waiting));
+      for (const child of descendants) {
+        const childView = branch(child, depth + 1);
+        if (childView) delegated.append(childView);
+      }
+      wrapper.append(delegated);
+    }
+    return wrapper;
+  }
+  const container = $("agents");
+  container.replaceChildren();
+  for (const agent of agents) {
+    if (!agent.parent || !byId.has(agent.parent)) {
+      const view = branch(agent, 0);
+      if (view) container.append(view);
+    }
+  }
+  // Recover incomplete or cyclic metadata without inventing relationships.
+  for (const agent of agents) {
+    const view = branch(agent, 0);
+    if (view) container.append(view);
+  }
+  if (!rendered.size) container.append(empty("Brak wątków pasujących do wyboru."));
 }
 
 // Details and usage
