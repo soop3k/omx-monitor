@@ -11,7 +11,7 @@ SKIP = {
     "build", ".cache", "vendor", "plugins", "skills", "prompts", "logs", "tmp",
     "cache", ".npm",
 }
-ENV_KEYS = {b"CODEX_HOME", b"OMX_SESSION_ID", b"OMX_TEAM_WORKER", b"TMUX_PANE", b"TMUX"}
+ENV_KEYS = {b"CODEX_HOME", b"OMX_SESSION_ID", b"OMX_TEAM_WORKER", b"OMX_TEAM_LEADER_CWD", b"OMX_TEAM_STATE_ROOT", b"OMX_STATE_ROOT", b"TMUX_PANE", b"TMUX"}
 
 
 def runtime_key(home):
@@ -85,7 +85,7 @@ def process_scan():
             continue
 
     for process in processes.values():
-        if not process.get("codex"):
+        if not (process.get("codex") or process.get("omx")):
             continue
         seen = set()
         parent = process["parent"]
@@ -94,7 +94,6 @@ def process_scan():
             ancestor = processes[parent]
             if ancestor.get("omx"):
                 process["omx_parent"] = parent
-                break
             parent = ancestor["parent"]
     return processes, openfiles, omx
 
@@ -138,7 +137,8 @@ def team_workers(states):
         for team in (state / "team").glob("*"):
             if not team.is_dir():
                 continue
-            config = read_json(team / "config.json") or read_json(team / "manifest.json")
+            config = {**read_json(team / "manifest.json"), **read_json(team / "manifest.v2.json"), **read_json(team / "config.json")}
+            leader_cwd = config.get("leader_cwd") or config.get("cwd") or str(state.parent.parent)
             for worker in (team / "workers").glob("*"):
                 if not worker.is_dir():
                     continue
@@ -154,13 +154,13 @@ def team_workers(states):
                 task = read_json(team / "tasks" / f"task-{task_id}.json") if task_id else {}
                 workers.append({
                     "name": worker.name, "team": team.name, "state": str(state),
-                    "cwd": str(state.parent.parent),
+                    "cwd": leader_cwd,
                     "id": meta.get("session_id") or meta.get("codex_session_id") or meta.get("thread_id"),
                     "pane": meta.get("pane_id") or meta.get("tmux_pane_id"),
                     "status": meta.get("state") or meta.get("status") or "unknown",
                     "role": meta.get("role"),
                     "task": shorten(redact(text(task.get("description") or task.get("subject") or inbox)), 320),
                     "worker_cwd": meta.get("cwd") or meta.get("worktree_path"),
-                    "team_session": config.get("session_id"),
+                    "team_session": config.get("leader_session_id") or config.get("omx_session_id") or config.get("session_id"),
                 })
     return workers
