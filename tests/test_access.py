@@ -33,6 +33,26 @@ class AccessTest(unittest.TestCase):
             headers["X-Forwarded-Proto"] = "http"
             self.assertIsNone(access.expected_origin(headers))
 
+    def test_passwordless_allowlist(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "access.json"
+            path.write_text(json.dumps({
+                "origin": "https://omx.example.com", "mode": "ip",
+                "allowed_ips": ["203.0.113.10/32"],
+            }))
+            access = Access(path)
+            headers = {"Host": "omx.example.com", "X-Forwarded-Proto": "https"}
+            self.assertFalse(access.authenticated(headers))
+            headers["X-OMX-Client-IP"] = "203.0.113.11"
+            self.assertFalse(access.authenticated(headers))
+            headers["X-OMX-Client-IP"] = "203.0.113.10"
+            self.assertTrue(access.authenticated(headers))
+            headers["Origin"] = "https://omx.example.com"
+            self.assertTrue(access.can_post(headers))
+            headers["X-Forwarded-Proto"] = "http"
+            self.assertFalse(access.authenticated(headers))
+            self.assertTrue(access.authenticated({"Host": "localhost:8765"}))
+
     def test_origin_validation(self):
         with self.assertRaises(ValueError):
             validate_origin("http://omx.example.com")
