@@ -14,6 +14,7 @@ WEB_ROOT = Path(__file__).resolve().parent.parent / "web"
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/vps.js": ("vps.js", "text/javascript; charset=utf-8"),
+    "/agent-activity.js": ("agent-activity.js", "text/javascript; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/styles.css": ("styles.css", "text/css; charset=utf-8"),
 }
