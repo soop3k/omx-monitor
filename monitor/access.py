@@ -39,12 +39,16 @@ class Access:
         path = CONFIG if path is None else Path(path)
         self.origin = self.username = self.salt = self.digest = None
         self.networks = []
+        self.public = False
         try:
             raw = path.read_text()
         except FileNotFoundError:
             return
         data = json.loads(raw)
         self.origin = validate_origin(data["origin"])
+        if data.get("mode") == "public":
+            self.public = True
+            return
         if data.get("mode") == "ip":
             self.networks = [ipaddress.ip_network(value, strict=False) for value in data["allowed_ips"]]
             if not self.networks or any(network.prefixlen == 0 for network in self.networks):
@@ -70,6 +74,8 @@ class Access:
         return None
 
     def authenticated(self, headers):
+        if self.public:
+            return self.expected_origin(headers) is not None
         if not self.origin:
             return True
         if self.networks:
@@ -104,13 +110,18 @@ def configure():
     parser = argparse.ArgumentParser(description="Configure authenticated HTTPS access")
     parser.add_argument("origin")
     parser.add_argument("--username", default="admin")
-    parser.add_argument("--allow-ip", action="append", default=[], help="Passwordless access for trusted client IP/CIDR; repeatable")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--allow-ip", action="append", default=[], help="Passwordless access for trusted client IP/CIDR; repeatable")
+    mode.add_argument("--no-auth", action="store_true", help="UNSAFE on public networks: allow all visitors to read logs and send agent messages")
     args = parser.parse_args()
     try:
         origin = validate_origin(args.origin)
     except ValueError as error:
         parser.error(str(error))
-    if args.allow_ip:
+    if args.no_auth:
+        data = {"origin": origin, "mode": "public"}
+        print("WARNING: anyone who can reach the domain can read logs and send messages to agents. Use only behind a trusted network or authenticated proxy.")
+    elif args.allow_ip:
         try:
             networks = [ipaddress.ip_network(value, strict=False) for value in args.allow_ip]
             if any(network.prefixlen == 0 for network in networks):
