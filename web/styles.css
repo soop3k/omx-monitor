@@ -182,3 +182,13 @@ main { min-width: 0; padding: 22px; }
   .workspace, .workspace.detail-open { grid-template-columns: 1fr; }
   .workspace.detail-open .details { grid-column: auto; }
 }
+
+/* Docker Compose groups */
+.docker-group { border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; overflow: hidden; }
+.docker-group-heading { cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px; background: var(--panel-hover); }
+.docker-group-heading > div:first-child::before { content: "▸ "; color: var(--muted); }
+.docker-group[open] .docker-group-heading > div:first-child::before { content: "▾ "; }
+.docker-group-heading strong { overflow-wrap: anywhere; }
+.docker-group-heading small { display: block; }
+.docker-group-totals { text-align: right; }
+.docker-group .resource-table-wrap { margin-top: 0; }
