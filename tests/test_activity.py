@@ -57,6 +57,22 @@ class ActivityTest(unittest.TestCase):
         self.assertEqual(action["label"], "Sprawdza kontenery Docker")
         self.assertEqual(classify("exec", "{}")["kind"], "command")
 
+    def test_javascript_exec_wrapper_is_not_a_shell_command(self):
+        raw = 'const r = await tools.exec_command({cmd:"rm -rf /tmp/test-output"}); text(r);'
+        action = classify("exec", json.dumps({"code": raw}))
+        self.assertEqual(action["kind"], "cleanup")
+        self.assertEqual(action["files"], ["/tmp/test-output"])
+        self.assertEqual(action["command"], "rm -rf /tmp/test-output")
+
+        raw = 'const r = await tools.exec_command({cmd:"docker compose --profile checks run --rm backend pytest tests/test_api.py"}); text(r);'
+        action = classify("exec", raw)
+        self.assertEqual(action["kind"], "test")
+        self.assertEqual(action["files"], ["tests/test_api.py"])
+        self.assertNotIn("const r", action["command"])
+
+        action = classify("exec", 'const r = await tools.exec_command({cmd: generatedCommand});')
+        self.assertEqual(action["command"], "")
+
     def test_route_subagent_to_idle_root(self):
         root = {"id": "root", "name": "Orchestrator", "pid": 42, "path": "/tmp/log", "status": "idle"}
         child = {"id": "child", "parent": "root", "pid": 42}
