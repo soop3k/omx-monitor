@@ -1,6 +1,7 @@
 """Parse recorded Codex events without making model requests."""
 
 import json
+import re
 from pathlib import Path
 
 from .activity import Activity
@@ -15,7 +16,13 @@ TOOL_CALLS = {
     "web_search_call", "mcp_tool_call",
 }
 TOOL_RESULTS = {"function_call_output", "custom_tool_call_output", "mcp_tool_call_output"}
-CONTEXT_PREFIXES = ("<environment_context>", "<permissions instructions>", "# AGENTS.md instructions")
+CONTEXT_PREFIXES = ("<environment_context>", "<permissions instructions>", "# AGENTS.md instructions", "<skill>", "<skills>", "<system-reminder>", "<developer_instructions>")
+
+
+def user_goal(value):
+    # Skill and environment injection must not overwrite the actual assignment.
+    value = re.sub(r"<(?:skill|skills|environment_context|system-reminder)\b[^>]*>.*?</(?:skill|skills|environment_context|system-reminder)>", "", value, flags=re.S | re.I).strip()
+    return "" if value.startswith(CONTEXT_PREFIXES) else value
 
 
 def token_values(usage):
@@ -55,6 +62,7 @@ class Transcript:
         self.tools_started = self.tools_finished = 0
         self.last_result = self.last_error = ""
         self.updates = []
+        self.plan = []
         self.activity = Activity()
 
     def add(self, timestamp, kind, value):
@@ -68,8 +76,10 @@ class Transcript:
             self.entries.append(entry)
 
     def message(self, timestamp, role, value, recorded=True):
-        if role == "user" and value and not value.startswith(CONTEXT_PREFIXES):
-            self.task = value
+        if role == "user":
+            goal = user_goal(value)
+            if goal:
+                self.task = goal
         elif role == "assistant" and value:
             self.summary = value
         if role == "assistant" and value:
@@ -93,6 +103,7 @@ class Transcript:
             if isinstance(payload.get("rate_limits"), dict):
                 self.limits = payload["rate_limits"]
         elif kind in {"task_started", "turn_started"}:
+            self.plan = []
             self.status = "working"
             self.turns += 1
             self.turn_start = parse_time(timestamp)
@@ -127,6 +138,13 @@ class Transcript:
             argument = json.dumps(raw_argument, ensure_ascii=False) if isinstance(raw_argument, (dict, list)) else text(raw_argument)
             self.tool = f"{name}: {shorten(argument, 180)}"
             call_id = payload.get("call_id") or payload.get("id")
+            if name.rsplit(".", 1)[-1] == "update_plan":
+                try:
+                    plan = obj(json.loads(argument)).get("plan")
+                    if isinstance(plan, list):
+                        self.plan = [{"step": shorten(redact(str(item.get("step", ""))), 250), "status": item.get("status")} for item in plan[:30] if isinstance(item, dict)]
+                except ValueError:
+                    pass
             self.activity.begin(name, argument, call_id, timestamp)
             if call_id:
                 self.pending[call_id] = self.tool
@@ -195,7 +213,7 @@ class Transcript:
             "cwd": self.meta.get("cwd") or "", "model": self.model,
             "start": parse_time(self.meta.get("timestamp")) or self.start or mtime,
             "last": self.last or mtime, "status": self.status,
-            "task": shorten(redact(self.task), 320),
+            "task": shorten(redact(self.task), 1600),
             "summary": shorten(redact(self.summary), 400),
             "tool": redact(self.tool), "turn_start": self.turn_start,
             "pending": [redact(value) for value in self.pending.values()][-5:],
@@ -207,6 +225,7 @@ class Transcript:
                 "tools_started": self.tools_started, "tools_finished": self.tools_finished,
                 "last_result": self.last_result, "last_error": self.last_error,
                 "updates": self.updates,
+                "plan": self.plan,
                 "activity": self.activity.snapshot(),
             },
         }
