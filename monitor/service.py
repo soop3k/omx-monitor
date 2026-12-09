@@ -1,0 +1,238 @@
+"""Build session snapshots and resolve agents to recorded transcripts."""
+
+import threading
+import time
+from pathlib import Path
+
+from .discovery import discover, process_scan, runtime_key, team_workers
+from .transcript import TranscriptReader
+
+
+def collect_agents(homes, processes, openfiles, reader, days, now):
+    agents, paths = {}, set()
+    for home in sorted(homes):
+        for file in (home / "sessions").rglob("rollout-*.jsonl"):
+            try:
+                path = str(file.resolve())
+                if now - file.stat().st_mtime > days * 86400 and path not in openfiles:
+                    continue
+                paths.add(path)
+                record = reader.read(path)
+                if record is None:
+                    continue
+                agent = dict(record, home=str(home), pid=openfiles.get(path), pane=None)
+                if agent["pid"]:
+                    agent["pane"] = processes.get(agent["pid"], {}).get("env", {}).get("TMUX_PANE")
+                old = agents.get(agent["id"])
+                if old is None or (bool(agent["pid"]), agent["last"]) > (bool(old["pid"]), old["last"]):
+                    agents[agent["id"]] = agent
+            except OSError:
+                continue
+    reader.prune(paths)
+    return agents
+
+
+def match_workers(agents, workers):
+    for worker in workers:
+        agent = agents.get(str(worker["id"])) if worker["id"] else None
+        if not agent and worker["pane"]:
+            matches = [
+                candidate for candidate in agents.values()
+                if candidate["pane"] == worker["pane"] and candidate["pid"]
+            ]
+            if len(matches) == 1:
+                agent = matches[0]
+        if not agent and worker["worker_cwd"]:
+            matches = [
+                candidate for candidate in agents.values()
+                if candidate["cwd"] == worker["worker_cwd"] and candidate["pid"]
+            ]
+            if len(matches) == 1:
+                agent = matches[0]
+        if agent:
+            agent.update(
+                name=worker["name"], team=worker["team"],
+                team_state=worker["state"], team_status=worker["status"],
+                task=worker["task"] or agent["task"],
+                role=worker["role"] or agent["role"],
+                team_session=worker["team_session"], pane=worker["pane"] or agent["pane"],
+            )
+            worker["matched"] = True
+
+
+class RunGrouper:
+    def __init__(self, agents, processes, include_codex):
+        self.agents = agents
+        self.processes = processes
+        self.include_codex = include_codex
+        self.groups = {}
+
+    def root_agent(self, agent):
+        seen = set()
+        while agent.get("parent") in self.agents and agent["id"] not in seen:
+            seen.add(agent["id"])
+            agent = self.agents[agent["parent"]]
+        return agent
+
+    def omx_pid(self, agent):
+        return self.processes.get(agent.get("pid"), {}).get("omx_parent")
+
+    def group(self, key, title, cwd, home):
+        return self.groups.setdefault(key, {
+            "id": key, "title": title, "cwd": cwd, "home": home,
+            "agents": [], "pids": [], "evidence": [],
+        })
+
+    @staticmethod
+    def mark(group, evidence, pid=None):
+        if evidence not in group["evidence"]:
+            group["evidence"].append(evidence)
+        if pid and pid not in group["pids"]:
+            group["pids"].append(pid)
+
+    def add_agent(self, agent):
+        root = self.root_agent(agent)
+        key = runtime_key(root["home"]) or runtime_key(agent["home"])
+        pid = self.omx_pid(root) or self.omx_pid(agent)
+        linked_root = self.agents.get(str(agent.get("team_session"))) if agent.get("team_session") else None
+        if linked_root:
+            root = self.root_agent(linked_root)
+            key = runtime_key(root["home"]) or key
+            pid = self.omx_pid(root) or pid
+        title = Path(root["cwd"]).name or Path(root["home"]).name or "OMX"
+        if key:
+            evidence = "isolated OMX CODEX_HOME"
+        elif pid:
+            key, evidence = f"pid:{pid}", "OMX process ancestry"
+        elif agent.get("team"):
+            key = f"team:{agent['team_state']}:{agent['team']}"
+            title, evidence = agent["team"], "OMX team state"
+        elif self.include_codex:
+            key, evidence = f"thread:{root['id']}", "Codex (not verified OMX)"
+        else:
+            return
+        group = self.group(key, title, root["cwd"], root["home"])
+        group["agents"].append(agent)
+        self.mark(group, evidence, pid)
+
+    def add_live_processes(self, omx):
+        for process in omx:
+            pid = process["pid"]
+            linked = any(
+                pid in group["pids"] or any(
+                    child.get("omx_parent") == pid and runtime_key(child["home"]) == group["id"]
+                    for child in self.processes.values() if child.get("codex")
+                )
+                for group in self.groups.values()
+            )
+            if linked:
+                continue
+            key = runtime_key(process["home"]) or f"pid:{pid}"
+            group = self.group(key, Path(process["cwd"]).name or "OMX", process["cwd"], process["home"])
+            self.mark(group, "live OMX process", pid)
+
+        for process in self.processes.values():
+            if not process.get("codex"):
+                continue
+            key = runtime_key(process["home"])
+            if key:
+                group = self.group(
+                    key, Path(process["cwd"]).name or Path(process["home"]).name,
+                    process["cwd"], process["home"],
+                )
+                self.mark(group, "live Codex in OMX home", process["pid"])
+
+    def add_unmapped_worker(self, worker):
+        possible = [
+            group for group in self.groups.values()
+            if group["cwd"] == worker["cwd"] and group["pids"]
+        ]
+        if len(possible) == 1:
+            group = possible[0]
+        else:
+            group = self.group(
+                f"team:{worker['state']}:{worker['team']}",
+                worker["team"], worker["cwd"], "",
+            )
+        self.mark(group, "OMX team state")
+        group["agents"].append({
+            "id": f"worker:{worker['state']}:{worker['team']}:{worker['name']}",
+            "name": worker["name"], "role": worker["role"] or "worker",
+            "team": worker["team"], "team_status": worker["status"],
+            "task": worker["task"], "summary": "Brak jednoznacznego powiązania z logiem Codex.",
+            "tokens": {}, "status": "unknown", "pane": worker["pane"],
+            "start": None, "last": None, "path": None,
+            "cwd": worker["worker_cwd"] or worker["cwd"], "parent": None, "pid": None,
+        })
+
+    def finish(self):
+        for group in self.groups.values():
+            group["active"] = bool(group["pids"] or any(agent.get("pid") for agent in group["agents"]))
+            group["last"] = max((agent.get("last") or 0 for agent in group["agents"]), default=0)
+            for agent in group["agents"]:
+                if agent.get("team_status"):
+                    status, source = agent["team_status"], "team state (may be stale)"
+                elif agent.get("pid") or group["active"]:
+                    status, source = agent["status"], "last transcript event (not a heartbeat)"
+                else:
+                    status, source = "offline", "no live process matched"
+                agent.update(display_status=status, status_source=source)
+            group["agents"].sort(key=lambda agent: (
+                bool(agent.get("parent")), agent.get("start") or 0, agent["name"],
+            ))
+        return sorted(self.groups.values(), key=lambda group: (group["active"], group["last"]), reverse=True)
+
+
+class Monitor:
+    def __init__(self, config):
+        self.config = config
+        self.reader = TranscriptReader()
+        self.lock = threading.RLock()
+        self.snapshot = None
+        self.scanned_at = 0
+
+    def scan(self, force=False):
+        with self.lock:
+            now = time.time()
+            if self.snapshot and not force and now - self.scanned_at < 3:
+                return self.snapshot
+            processes, openfiles, omx = process_scan()
+            homes, states, warnings = discover(self.config, processes)
+            agents = collect_agents(homes, processes, openfiles, self.reader, self.config.days, now)
+            workers = team_workers(states)
+            match_workers(agents, workers)
+            grouper = RunGrouper(agents, processes, self.config.include_codex)
+            for agent in agents.values():
+                grouper.add_agent(agent)
+            grouper.add_live_processes(omx)
+            for worker in workers:
+                if not worker.get("matched"):
+                    grouper.add_unmapped_worker(worker)
+            self.snapshot = {
+                "runs": grouper.finish(), "now": now,
+                "homes": sorted(map(str, homes)), "warnings": warnings, "days": self.config.days,
+            }
+            self.scanned_at = time.time()
+            return self.snapshot
+
+    def details(self, agent_id, offset=0, limit=100, tail=False):
+        with self.lock:
+            agent = next(
+                (agent for run in self.scan()["runs"] for agent in run["agents"] if agent["id"] == agent_id),
+                None,
+            )
+            if agent is None:
+                raise LookupError("Agent not found")
+            if not agent.get("path"):
+                return {"entries": [], "message": "Brak powiązanego transkryptu.", "total": 0}
+            record = self.reader.read(agent["path"], detail=True)
+            if not record:
+                raise LookupError("Transcript unavailable")
+            entries = record["entries"]
+            limit = min(500, max(1, limit))
+            offset = max(0, len(entries) - limit) if tail else max(0, offset)
+            return {
+                "entries": entries[offset:offset + limit], "total": len(entries),
+                "offset": offset, "next": offset + limit if offset + limit < len(entries) else None,
+                "malformed": record["malformed"],
+            }
