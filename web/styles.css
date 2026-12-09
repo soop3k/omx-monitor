@@ -192,3 +192,7 @@ main { min-width: 0; padding: 22px; }
 .docker-group-heading small { display: block; }
 .docker-group-totals { text-align: right; }
 .docker-group .resource-table-wrap { margin-top: 0; }
+
+.docker-group-controls { flex-shrink: 0; }
+.docker-group-heading { flex-wrap: wrap; }
+.docker-group-heading > div:first-child { flex: 1; min-width: 150px; }
