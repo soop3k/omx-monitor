@@ -100,15 +100,62 @@ class Access:
         return bool(origin and headers.get("Origin") == origin)
 
 
+def save_config(data, path=None):
+    """Atomically store authentication settings outside the repository."""
+    path = CONFIG if path is None else Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    temp = path.with_name("access." + secrets.token_hex(8) + ".tmp")
+    try:
+        with os.fdopen(os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as stream:
+            json.dump(data, stream)
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def preserve_login(origin=None, path=None):
+    """Reuse an existing password hash; return False for first setup or legacy IP mode."""
+    path = CONFIG if path is None else Path(path)
+    try:
+        data = json.loads(path.read_text())
+    except FileNotFoundError:
+        return False
+    if data.get("mode") == "ip":
+        return False
+    access = Access(path)
+    if not access.username or not access.digest:
+        return False
+    if origin and validate_origin(origin) != access.origin:
+        data["origin"] = validate_origin(origin)
+        save_config(data, path)
+    return True
+
+
 def configure():
     parser = argparse.ArgumentParser(description="Configure authenticated HTTPS access")
-    parser.add_argument("origin")
+    parser.add_argument("origin", nargs="?")
+    parser.add_argument("--ensure", action="store_true", help="Reuse saved login; prompt only on first installation")
     parser.add_argument("--username", default="admin")
     parser.add_argument("--allow-ip", action="append", default=[], help="Passwordless access for trusted client IP/CIDR; repeatable")
     args = parser.parse_args()
     try:
-        origin = validate_origin(args.origin)
-    except ValueError as error:
+        if args.ensure:
+            if args.allow_ip:
+                parser.error("--ensure configures password authentication only")
+            if preserve_login(args.origin):
+                print("Existing dashboard login preserved.")
+                return
+        origin_value = args.origin
+        if not origin_value:
+            try:
+                existing = json.loads(CONFIG.read_text())
+                origin_value = existing.get("origin")
+            except FileNotFoundError:
+                pass
+        if not origin_value:
+            origin_value = input("Public HTTPS URL (e.g. https://omx.example.com): ").strip()
+        origin = validate_origin(origin_value)
+    except (ValueError, KeyError) as error:
         parser.error(str(error))
     if args.allow_ip:
         try:
@@ -129,14 +176,7 @@ def configure():
             "origin": origin, "username": args.username,
             "salt": salt.hex(), "digest": derive(password, salt).hex(),
         }
-    CONFIG.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    temp = CONFIG.with_name("access." + secrets.token_hex(8) + ".tmp")
-    try:
-        with os.fdopen(os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as stream:
-            json.dump(data, stream)
-        temp.replace(CONFIG)
-    finally:
-        temp.unlink(missing_ok=True)
+    save_config(data)
     print("Configured", origin, "- restart omx-monitor to apply.")
 
 
