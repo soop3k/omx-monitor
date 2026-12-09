@@ -260,3 +260,11 @@ main { min-width: 0; padding: 22px; }
 @media (max-width: 1000px) {
   .workspace, .workspace.detail-open { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Always visible, concise skill evidence; full provenance stays in Details. */
+.skill-label { display: flex; align-items: baseline; gap: 5px; min-width: 0; font-size: 11px; line-height: 1.4; color: var(--muted); }
+.skill-label strong { font-weight: 600; white-space: nowrap; }
+.skill-label span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--accent); }
+.agent-row > .skill-label { grid-column: 2 / -1; margin-top: -3px; font-size: 10px; }
+.live-compact > .skill-label { margin-top: 1px; }
+#detail-skill-label { margin-top: 7px; }
