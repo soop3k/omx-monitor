@@ -100,3 +100,11 @@ bash -n scripts/install-service.sh
 ```
 
 GitHub Actions runs these checks. No live VPS integration test is included.
+
+## Agent detail views and token scope
+
+Details opens on a compact overview (goal, current progress, token count and confirmed skills). Used Skills, Tokens and Conversation/logs are separate tabs; the conversation tab defaults to messages rather than all tool output.
+
+Used Skills is evidence-based and per thread: a recorded skill body injection or a recognized successful SKILL.md read. A skill catalog, agent role, failed read or simple reference is not sufficient. Missing evidence does not prove a skill was never used. The recorded evidence does not distinguish automatic from explicit invocation, or prove that instructions were followed. Shell commands that the parser cannot recognize may be missed.
+
+Session token totals aggregate the latest recorded cumulative counter for each distinct thread assigned to the selected root conversation and its linked agents. Independent root conversations sharing a runtime directory are separated. Missing measurements are unknown, not zero. Cached input and reasoning are subsets, not added a second time. These are recorded conversation-lifetime totals, including earlier turns of a resumed conversation, not account credits or an estimate of tokens since the current process started.
