@@ -86,6 +86,35 @@ def link_delegations(agents):
             }
 
 
+ACTIVE_STATES = {"working", "running", "busy", "draining", "waiting"}
+STALE_AFTER_SECONDS = 180
+
+
+def resolve_agent_status(agent, run_active, now):
+    """Distinguish recent work from an old, possibly interrupted transcript."""
+    status = agent.get("team_status") or agent.get("status", "unknown")
+    source = "team state" if agent.get("team_status") else "last transcript event"
+    last = agent.get("last")
+
+    if status in {"done", "completed", "failed", "error", "interrupted"}:
+        return status, source
+    if not run_active and not agent.get("pid"):
+        return "offline", "no live process matched"
+
+    if status in ACTIVE_STATES:
+        if not last or now - last > STALE_AFTER_SECONDS:
+            return "stale", "no recorded activity in the last 3 minutes; live work unconfirmed"
+        current = agent.get("progress", {}).get("activity", {}).get("current", [])
+        if any(action.get("kind") == "wait" for action in current):
+            return "waiting", "recent recorded wait tool call"
+        return status, source + " (recent activity, not a heartbeat)"
+
+    if status == "idle" and not agent.get("pid"):
+        if not last or now - last > STALE_AFTER_SECONDS:
+            return "stale", "historical idle state; no current worker process confirmed"
+    return status, source
+
+
 class RunGrouper:
     def __init__(self, agents, processes, include_codex):
         self.agents = agents
@@ -191,20 +220,13 @@ class RunGrouper:
             "cwd": worker["worker_cwd"] or worker["cwd"], "parent": None, "pid": None,
         })
 
-    def finish(self):
+    def finish(self, now=None):
+        now = time.time() if now is None else now
         for group in self.groups.values():
             group["active"] = bool(group["pids"] or any(agent.get("pid") for agent in group["agents"]))
             group["last"] = max((agent.get("last") or 0 for agent in group["agents"]), default=0)
             for agent in group["agents"]:
-                if agent.get("team_status"):
-                    status, source = agent["team_status"], "team state (may be stale)"
-                elif agent.get("pid") or group["active"]:
-                    status, source = agent["status"], "last transcript event (not a heartbeat)"
-                else:
-                    status, source = "offline", "no live process matched"
-                current = agent.get("progress", {}).get("activity", {}).get("current", [])
-                if status in {"working", "running", "busy"} and any(action["kind"] == "wait" for action in current):
-                    status, source = "waiting", "recorded wait tool call without result"
+                status, source = resolve_agent_status(agent, group["active"], now)
                 agent.update(display_status=status, status_source=source)
                 agent['reply_reason'] = reply_reason(agent)
             group["agents"].sort(key=lambda agent: (
@@ -240,7 +262,7 @@ class Monitor:
                 if not worker.get("matched"):
                     grouper.add_unmapped_worker(worker)
             self.snapshot = {
-                "runs": grouper.finish(), "now": now,
+                "runs": grouper.finish(now), "now": now,
                 "homes": sorted(map(str, homes)), "warnings": warnings, "days": self.config.days,
             }
             self.scanned_at = time.time()
