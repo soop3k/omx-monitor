@@ -78,6 +78,20 @@ const AgentActivity = (() => {
     return compact(label + (detail ? ": " + detail : "") + outcome, 150);
   }
 
+  function goal(agent) {
+    return compact(agent.delegated_task || agent.task, 200) || "Nie zapisano celu w logu.";
+  }
+
+  function specific(action) {
+    return Boolean(action && (action.command || action.files?.length ||
+      !["command", "tool"].includes(action.kind)));
+  }
+
+  function latestUpdate(agent) {
+    const update = agent.progress?.updates?.at(-1);
+    return compact(update?.text || agent.summary, 240);
+  }
+
   function summary(agent) {
     const activity = agent.progress?.activity;
     const current = activity?.current || [];
@@ -87,29 +101,31 @@ const AgentActivity = (() => {
     if (currentStatus === "offline") return "Brak uruchomionego procesu";
     if (currentStatus === "waiting") return "Oczekuje na wynik subagentów";
     if (currentStatus === "idle") return "Oczekuje na kolejne polecenie";
-    if (currentStatus === "blocked") return compact(agent.progress?.last_error || "Zadanie zablokowane", 150);
-    if (active(agent) && current.length) {
-      const action = current[current.length - 1];
-      const short = actionSummary(action);
-      if (action.kind === "command" && !action.command && !action.files?.length) {
-        const context = compact(agent.summary || agent.delegated_task || agent.task, 95);
-        return context ? short + " · " + context : short + " (brak argumentów w logu)";
+    if (currentStatus === "blocked") return compact(agent.progress?.last_error || "Zadanie zablokowane", 180);
+
+    const update = latestUpdate(agent);
+    const latest = agent.progress?.updates?.at(-1);
+    const pending = current.filter(specific).sort((a, b) => timestamp(b.time) - timestamp(a.time))[0];
+    const lastSpecific = [...(activity?.timeline || [])].reverse().find(specific) || (specific(recent) ? recent : null);
+
+    if (active(agent)) {
+      if (pending && (!recent || timestamp(pending.time) >= timestamp(recent.time))) {
+        return actionSummary(pending);
       }
-      return short;
-    }
-    if (active(agent) && recent) {
-      // Prefer a newer agent message to a completed tool call.
-      const lastMessage = agent.progress?.updates?.at(-1);
-      if (lastMessage && timestamp(lastMessage.time) > timestamp(recent.time)) {
-        return compact(lastMessage.text, 150);
+      if (latest && update && (!lastSpecific || timestamp(latest.time) >= timestamp(lastSpecific.time))) {
+        return update;
       }
-      return "Ostatnio: " + actionSummary(recent, true);
+      if (lastSpecific) {
+        return "Ostatnio: " + actionSummary(lastSpecific, lastSpecific.outcome !== "requested");
+      }
+      if (update) return "Ostatni komunikat: " + update;
+      return "Brak szczegółów bieżącej operacji w logu.";
     }
-    return compact(agent.summary || (recent && actionSummary(recent, true)) ||
-      agent.delegated_task || agent.task || "Brak zarejestrowanej aktywności", 150);
+    return update || (lastSpecific && "Ostatnio: " + actionSummary(lastSpecific, true)) ||
+      "Brak zarejestrowanej aktywności";
   }
 
-  return { active, status, compact, recentActions, sorted, actionSummary, summary, timestamp };
+  return { active, status, compact, recentActions, sorted, actionSummary, summary, goal, timestamp };
 })();
 
 if (typeof module !== "undefined") module.exports = AgentActivity;
