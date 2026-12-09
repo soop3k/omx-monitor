@@ -112,3 +112,15 @@ main { min-width: 0; padding: 22px; }
 .reply button { border-color: #527aaf; background: #1d3554; }
 .details .chat { max-height: 42vh; min-height: 130px; }
 .details .detail-header { max-height: 34vh; overflow: auto; }
+
+/* Delegation hierarchy */
+.agent-branch { min-width: 0; }
+.branch-label { color: var(--muted); font-size: 11px; font-weight: 600; margin: 8px 0 6px; }
+.delegated { border-left: 2px solid #3c5374; padding-left: 15px; margin: 2px 0 18px 10px; }
+.pill.waiting, .pill.idle { color: var(--amber); }
+.pill.running, .pill.busy { color: var(--green); }
+.activity { display: grid; gap: 7px; }
+.file-box { background: #0e1623; padding: 8px; border-radius: 6px; min-width: 0; }
+.file-box > strong { color: var(--muted); font-size: 11px; }
+.file-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding-top: 5px; }
+.file-row code { color: var(--accent); font-size: 12px; overflow-wrap: anywhere; }
