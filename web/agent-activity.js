@@ -69,8 +69,11 @@ const AgentActivity = (() => {
       plan: "Aktualizuje plan",
       command: "Wykonuje polecenie",
     };
-    const label = labels[action.kind] || action.label || "Operacja";
-    const detail = subject || (["test", "command", "inspect", "possible_edit"].includes(action.kind) ? compact(action.command, 90) : "");
+    const label = action.kind === "inspect" && action.label === "Sprawdza kontenery Docker" ? action.label : labels[action.kind] || action.label || "Operacja";
+    const command = compact(action.command, 75);
+    const detail = ["test", "command", "inspect", "possible_edit"].includes(action.kind)
+      ? [subject, command && !command.includes(subject || "\\0") ? command : ""].filter(Boolean).join(" · ")
+      : subject;
     const outcome = action.outcome === "error" ? " · błąd" : "";
     return compact(label + (detail ? ": " + detail : "") + outcome, 150);
   }
@@ -85,7 +88,15 @@ const AgentActivity = (() => {
     if (currentStatus === "waiting") return "Oczekuje na wynik subagentów";
     if (currentStatus === "idle") return "Oczekuje na kolejne polecenie";
     if (currentStatus === "blocked") return compact(agent.progress?.last_error || "Zadanie zablokowane", 150);
-    if (active(agent) && current.length) return actionSummary(current[current.length - 1]);
+    if (active(agent) && current.length) {
+      const action = current[current.length - 1];
+      const short = actionSummary(action);
+      if (action.kind === "command" && !action.command && !action.files?.length) {
+        const context = compact(agent.summary || agent.delegated_task || agent.task, 95);
+        return context ? short + " · " + context : short + " (brak argumentów w logu)";
+      }
+      return short;
+    }
     if (active(agent) && recent) {
       // Prefer a newer agent message to a completed tool call.
       const lastMessage = agent.progress?.updates?.at(-1);
