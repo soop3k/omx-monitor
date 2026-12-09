@@ -50,6 +50,35 @@ const AgentActivity = (() => {
     );
   }
 
+  // Keep the roster stable; activity ranking belongs only in the live pane.
+  function groups(agents) {
+    const result = { working: [], waiting: [], other: [] };
+    const ordered = [...agents].sort((a, b) =>
+      Number(Boolean(a.parent)) - Number(Boolean(b.parent)) ||
+      timestamp(a.start) - timestamp(b.start) ||
+      String(a.name).localeCompare(String(b.name)) ||
+      String(a.id).localeCompare(String(b.id))
+    );
+    for (const agent of ordered) {
+      const key = active(agent) ? "working" : WAITING.has(status(agent)) ? "waiting" : "other";
+      result[key].push(agent);
+    }
+    return result;
+  }
+
+  function liveAgents(agents, now = Date.now() / 1000) {
+    // Newly spawned threads are visible even before their own log is present.
+    // Unknown historical threads must not be presented as new work.
+    return agents.filter(agent => {
+      const start = timestamp(agent.start);
+      const isNew = start > 0 && now - start >= 0 && now - start <= 120;
+      return active(agent) || (status(agent) === "unknown" && isNew);
+    }).sort((a, b) =>
+      timestamp(b.start) - timestamp(a.start) ||
+      String(a.id).localeCompare(String(b.id))
+    );
+  }
+
   function basename(path) {
     return String(path).split("/").filter(Boolean).pop() || path;
   }
@@ -152,7 +181,7 @@ const AgentActivity = (() => {
       "Brak zarejestrowanej aktywności";
   }
 
-  return { active, status, compact, recentActions, sorted, actionSummary, summary, goal, timestamp };
+  return { active, status, compact, recentActions, sorted, groups, liveAgents, actionSummary, summary, goal, timestamp };
 })();
 
 if (typeof module !== "undefined") module.exports = AgentActivity;
