@@ -34,3 +34,21 @@ class FileBriefTest(unittest.TestCase):
                 "edits": [{"id": "0", "file": "api.py"}],
             })
         self.assertEqual(result["file_summaries"], {"0": "Obsługa ponawiania."})
+
+
+    def test_patch_symbols_and_ranked_evidence(self):
+        from monitor.file_edits import patch_changes
+        changes = patch_changes(
+            "*** Begin Patch\n*** Update File: api.py\n@@ def fetch_market():\n"
+            "-def old_retry():\n+def retry_request():\n+    return 'PRIVATE_LITERAL'\n*** End Patch"
+        )
+        self.assertEqual(changes[0]["symbols"], ["fetch_market", "old_retry", "retry_request"])
+        agent = {"progress": {"activity": {"edits": [
+            {"path": "tiny.py", "operation": "update", "added": 1, "removed": 0},
+            changes[0],
+            {"path": "uncertain.py", "operation": "possible", "added": 100},
+        ]}}}
+        facts = evidence(agent)
+        self.assertEqual([item["file"] for item in facts["edits"]], ["api.py", "tiny.py", "uncertain.py"])
+        self.assertEqual(facts["edits"][0]["symbols"], changes[0]["symbols"])
+        self.assertNotIn("PRIVATE_LITERAL", json.dumps(facts))
