@@ -313,10 +313,10 @@ function rosterGroup(title, agents, key) {
 }
 
 function editedFilesPanel(agent, expanded = false) {
-  const edits = (agent.progress?.activity?.edits || []).slice().reverse();
+  const edits = AgentActivity.rankedEdits(agent.progress?.activity?.edits || []);
   if (!edits.length) return null;
   const panel = node("div", "edited-files");
-  panel.append(node("strong", "edited-files-heading", "Edytowane pliki · " + edits.length));
+  panel.append(node("strong", "edited-files-heading", "Edytowane pliki · " + edits.length + " · największe zmiany"));
   const operations = {add: "Dodanie", update: "Modyfikacja", delete: "Usunięcie", rename: "Zmiana nazwy", possible: "Możliwa edycja"};
   const outcomes = {requested: "Zlecono", reported_success: "Zapis potwierdzony", exit_0: "Polecenie zakończone", result_recorded: "Wynik zapisany", error: "Błąd"};
   for (const edit of edits.slice(0, expanded ? 30 : 4)) {
@@ -332,6 +332,8 @@ function editedFilesPanel(agent, expanded = false) {
     const explanation = (agent.brief?.file_summaries || []).find(item =>
       item.path === edit.path && item.time === edit.time && item.operation === edit.operation && item.outcome === edit.outcome);
     if (explanation?.description) row.append(node("p", "edited-file-description", "AI: " + explanation.description));
+    else if (edit.symbols?.length) row.append(node("p", "edited-file-description", "Zmiana obejmuje: " + edit.symbols.join(", ")));
+    else row.append(node("small", "", "Brak szczegółowego opisu w logu"));
     panel.append(row);
   }
   if (!expanded && edits.length > 4) panel.append(node("small", "", "i " + (edits.length - 4) + " więcej w Details"));
