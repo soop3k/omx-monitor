@@ -102,3 +102,11 @@ test("live pane shows working and recently spawned agents, not old or waiting th
   assert.deepEqual(activity.liveAgents(rows, 300).map(row => row.id), ["new", "active"]);
   assert.deepEqual(activity.liveAgents(rows, 500).map(row => row.id), ["active"]);
 });
+
+test("AI goal and current summary retain the complete generated text", () => {
+  const goal = "Implementacja modułu importu danych. ".repeat(8).trim();
+  const current = "Weryfikuje obsługę ponawiania zapytań i integrację API. ".repeat(8).trim();
+  const agent = {display_status: "working", brief: {goal, current}};
+  assert.equal(activity.goal(agent), goal);
+  assert.equal(activity.summary(agent), current);
+});
