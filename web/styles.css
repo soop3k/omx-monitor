@@ -268,3 +268,20 @@ main { min-width: 0; padding: 22px; }
 .agent-row > .skill-label { grid-column: 2 / -1; margin-top: -3px; font-size: 10px; }
 .live-compact > .skill-label { margin-top: 1px; }
 #detail-skill-label { margin-top: 7px; }
+
+/* Readable semantic summaries: prioritize text over card density. */
+.workspace { grid-template-columns: minmax(210px, 250px) minmax(0, 1fr); gap: 18px; }
+.live-agents { grid-template-columns: repeat(auto-fit, minmax(min(100%, 500px), 1fr)); gap: 12px; }
+.live-compact { padding: 16px; gap: 10px; height: auto; min-width: 0; align-content: start; white-space: normal; }
+.live-compact-goal, .live-compact-current { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
+.live-compact-goal { font-size: 13px; line-height: 1.55; }
+.live-compact-current { font-size: 14px; line-height: 1.65; }
+.brief-goal p, .brief-current p { white-space: pre-wrap; line-height: 1.6; overflow-wrap: anywhere; font-size: 14px; }
+.workspace.detail-open { grid-template-columns: minmax(210px, 250px) minmax(0, 1fr); }
+.workspace.detail-open .details { grid-column: 2; position: static; }
+.workspace.detail-open .live-panel { display: none; }
+.workspace.detail-open .details { grid-row: 1; }
+@media (max-width: 1000px) {
+  .workspace, .workspace.detail-open { grid-template-columns: minmax(0, 1fr); }
+  .workspace.detail-open .details { grid-column: 1; grid-row: auto; }
+}
