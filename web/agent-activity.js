@@ -70,6 +70,7 @@ const AgentActivity = (() => {
     // Newly spawned threads are visible even before their own log is present.
     // Unknown historical threads must not be presented as new work.
     return agents.filter(agent => {
+      if (typeof agent.live_view === "boolean") return agent.live_view;
       const start = timestamp(agent.start);
       const isNew = start > 0 && now - start >= 0 && now - start <= 120;
       return active(agent) || (status(agent) === "unknown" && isNew);
@@ -77,6 +78,18 @@ const AgentActivity = (() => {
       timestamp(b.start) - timestamp(a.start) ||
       String(a.id).localeCompare(String(b.id))
     );
+  }
+
+  function rankedEdits(edits) {
+    const score = item => [
+      Number(item.outcome !== "error"),
+      Number(item.operation !== "possible"),
+      (item.added || 0) + (item.removed || 0),
+    ];
+    return [...edits].reverse().sort((a, b) => {
+      const left = score(a), right = score(b);
+      return right[0] - left[0] || right[1] - left[1] || right[2] - left[2];
+    });
   }
 
   function basename(path) {
@@ -181,7 +194,7 @@ const AgentActivity = (() => {
       "Brak zarejestrowanej aktywności";
   }
 
-  return { active, status, compact, recentActions, sorted, groups, liveAgents, actionSummary, summary, goal, timestamp };
+  return { active, status, compact, recentActions, sorted, groups, liveAgents, rankedEdits, actionSummary, summary, goal, timestamp };
 })();
 
 if (typeof module !== "undefined") module.exports = AgentActivity;
