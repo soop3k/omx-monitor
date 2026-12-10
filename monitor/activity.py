@@ -6,6 +6,7 @@ import re
 import shlex
 
 from .common import obj, redact, shorten
+from .file_edits import edit_entries, record_edits
 
 PATCH_PATH = re.compile(r"^\*\*\* (?:Add|Update|Delete|Move to) File: (.+)$|^\*\*\* Move to: (.+)$", re.M)
 CODE_PATH = re.compile(r"^[\w./@+ -]+\.(?:py|js|jsx|ts|tsx|java|kt|go|rs|sql|css|html|json|ya?ml|toml|md|sh|xml|vue|svelte|rb|c|cpp|h|cs|txt|ini|cfg)$", re.I)
@@ -158,6 +159,7 @@ def classify(name, raw):
             result.update(kind="edit", label="Modyfikuje pliki")
         elif name in {"read_file", "read"}:
             result.update(kind="inspect", label="Czyta pliki")
+    result["edits"] = edit_entries(result, str(patch))
     return result
 
 
@@ -179,6 +181,7 @@ class Activity:
         self.pending = {}
         self.last = None
         self.files = {}
+        self.edits = {}
         self.children = {}
         self.timeline = []
 
@@ -192,6 +195,7 @@ class Activity:
             self.pending[call_id] = (action, name, raw)
         for path in action["files"]:
             self.files[path] = {"path": path, "kind": action["kind"], "time": timestamp, "outcome": "requested"}
+        record_edits(self.edits, action, timestamp, "requested")
         self.remember(action)
 
     def exec_event(self, payload, timestamp, finished=False):
@@ -209,8 +213,10 @@ class Activity:
             if call_id:
                 self.complete(call_id, "Exit code: " + str(payload.get("exit_code", "")) + "\n" + str(payload.get("aggregated_output") or "")[:1000], timestamp)
             else:
+                record_edits(self.edits, action, timestamp, "result_recorded")
                 self.remember(dict(action, outcome="result_recorded"))
         else:
+            record_edits(self.edits, action, timestamp, "requested")
             self.remember(action)
 
     def complete(self, call_id, output, timestamp):
@@ -227,6 +233,7 @@ class Activity:
         completed = dict(action, time=timestamp, outcome=outcome, result=shorten(redact(output), 300))
         for path in action["files"]:
             self.files[path] = {"path": path, "kind": action["kind"], "time": timestamp, "outcome": outcome}
+        record_edits(self.edits, action, timestamp, outcome)
         if name == "spawn_agent":
             child_id = spawn_id(output)
             if child_id:
@@ -242,6 +249,7 @@ class Activity:
             "current": [item[0] for item in self.pending.values()][-5:],
             "last": self.last,
             "files": list(self.files.values())[-30:],
+            "edits": list(self.edits.values())[-30:],
             "children": list(self.children.values())[-100:],
             "timeline": self.timeline,
         }
