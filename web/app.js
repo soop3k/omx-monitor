@@ -117,12 +117,11 @@ function renderRuns() {
     const title = node("strong");
     title.append(node("span", "dot" + (run.active ? " active" : "")), run.title);
     item.append(title, node("small", "", run.cwd || run.home),
-      node("small", "", run.agents.length + " agentów · " + (run.active ? "proces wykryty" : "historia")));
+      node("small", "", run.agents.length + " agentów"));
     return item;
   }));
   if (!visible.length) $("runs").append(empty("Brak aktywnych sesji OMX."));
-  $("scan-info").textContent = "Homes: " + (state.snapshot.homes || []).length +
-    " · historia: " + (state.snapshot.days ?? "—") + " dni";
+  $("scan-info").textContent = "";
   $("warnings").replaceChildren(...(state.snapshot.warnings || []).map(
     warning => node("div", "notice", warning)
   ));
@@ -313,6 +312,32 @@ function rosterGroup(title, agents, key) {
   return group;
 }
 
+function editedFilesPanel(agent, expanded = false) {
+  const edits = (agent.progress?.activity?.edits || []).slice().reverse();
+  if (!edits.length) return null;
+  const panel = node("div", "edited-files");
+  panel.append(node("strong", "edited-files-heading", "Edytowane pliki · " + edits.length));
+  const operations = {add: "Dodanie", update: "Modyfikacja", delete: "Usunięcie", rename: "Zmiana nazwy", possible: "Możliwa edycja"};
+  const outcomes = {requested: "Zlecono", reported_success: "Zapis potwierdzony", exit_0: "Polecenie zakończone", result_recorded: "Wynik zapisany", error: "Błąd"};
+  for (const edit of edits.slice(0, expanded ? 30 : 4)) {
+    const row = node("div", "edited-file");
+    const path = node("code", "", edit.path);
+    path.title = edit.path;
+    const change = node("div", "edited-file-meta");
+    change.append(node("span", "", (operations[edit.operation] || "Edycja") + " · " + (outcomes[edit.outcome] || "Brak wyniku")));
+    if (Number.isInteger(edit.added) && Number.isInteger(edit.removed) && (edit.added || edit.removed)) {
+      change.append(node("span", "edit-added", "+" + edit.added), node("span", "edit-removed", "−" + edit.removed));
+    }
+    row.append(path, change);
+    const explanation = (agent.brief?.file_summaries || []).find(item =>
+      item.path === edit.path && item.time === edit.time && item.operation === edit.operation && item.outcome === edit.outcome);
+    if (explanation?.description) row.append(node("p", "edited-file-description", "AI: " + explanation.description));
+    panel.append(row);
+  }
+  if (!expanded && edits.length > 4) panel.append(node("small", "", "i " + (edits.length - 4) + " więcej w Details"));
+  return panel;
+}
+
 function liveCard(agent) {
   const activity = AgentActivity;
   const card = button("", () => selectAgent(agent.id));
@@ -327,6 +352,8 @@ function liveCard(agent) {
   card.append(heading, node("p", "live-compact-goal", goal));
   if (current !== goal) card.append(node("p", "live-compact-current", current));
   card.append(skillLabel(agent));
+  const edits = editedFilesPanel(agent);
+  if (edits) card.append(edits);
   const last = activity.timestamp(agent.last);
   const started = activity.timestamp(agent.start);
   const now = Date.now() / 1000;
@@ -424,6 +451,8 @@ function detailSummary(agent) {
     metric("Used Skills", (agent.used_skills || []).length || "—"));
   if (steps.length) stats.append(metric("Plan", steps.filter(step => step.status === "completed").length + "/" + steps.length));
   panel.append(stats);
+  const edits = editedFilesPanel(agent, true);
+  if (edits) panel.append(edits);
   if (agent.progress?.last_error) panel.append(progressRow("Ostatni zapisany błąd (może być historyczny)", agent.progress.last_error, "error"));
   return panel;
 }
