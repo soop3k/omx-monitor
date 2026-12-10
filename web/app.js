@@ -322,8 +322,8 @@ function liveCard(agent) {
   const newlySpawned = activity.status(agent) === "unknown";
   heading.append(node("strong", "", agent.name), newlySpawned
     ? node("span", "pill", "Nowy") : pill(activity.status(agent), agent.status_source));
-  const goal = activity.compact(activity.goal(agent), 100);
-  const current = newlySpawned ? "Uruchomienie zapisane — oczekuje na dane z logu." : activity.compact(activity.summary(agent), 180);
+  const goal = activity.goal(agent);
+  const current = newlySpawned ? "Uruchomienie zapisane — oczekuje na dane z logu." : activity.summary(agent);
   card.append(heading, node("p", "live-compact-goal", goal));
   if (current !== goal) card.append(node("p", "live-compact-current", current));
   card.append(skillLabel(agent));
