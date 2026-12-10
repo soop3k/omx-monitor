@@ -20,6 +20,32 @@ class ActivityTest(unittest.TestCase):
         self.assertEqual(snapshot["last"]["outcome"], "reported_success")
         self.assertEqual(snapshot["files"][0]["outcome"], "reported_success")
 
+    def test_file_edits_survive_later_reads_and_tests(self):
+        activity = Activity()
+        patch = ("*** Begin Patch\n*** Update File: backend/api.py\n@@\n-old()\n+retry()\n"
+                 "*** Add File: tests/test_retry.py\n+def test_retry():\n+    pass\n*** End Patch")
+        activity.begin("apply_patch", patch, "edit", "2026-12-10T12:00:00Z")
+        activity.complete("edit", "Success. Updated the following files:\nM backend/api.py\nA tests/test_retry.py",
+                          "2026-12-10T12:00:01Z")
+        activity.begin("exec_command", json.dumps({"cmd": "cat backend/api.py"}), "read", "2026-12-10T12:00:02Z")
+        activity.complete("read", "Exit code: 0", "2026-12-10T12:00:03Z")
+        edits = {item["path"]: item for item in activity.snapshot()["edits"]}
+        self.assertEqual(len(edits), 2)
+        self.assertEqual(edits["backend/api.py"]["operation"], "update")
+        self.assertEqual(edits["backend/api.py"]["added"], 1)
+        self.assertEqual(edits["backend/api.py"]["removed"], 1)
+        self.assertEqual(edits["backend/api.py"]["outcome"], "reported_success")
+        self.assertEqual(edits["tests/test_retry.py"]["operation"], "add")
+        self.assertEqual(edits["tests/test_retry.py"]["added"], 2)
+
+    def test_possible_edit_is_not_confirmed_file_write(self):
+        activity = Activity()
+        activity.begin("exec_command", json.dumps({"cmd": "sed -i s/a/b/ backend/api.py"}), "edit", "1")
+        activity.complete("edit", "Exit code: 0", "2")
+        edit = activity.snapshot()["edits"][0]
+        self.assertEqual(edit["operation"], "possible")
+        self.assertEqual(edit["outcome"], "exit_0")
+
     def test_command_classification(self):
         self.assertEqual(classify("exec_command", json.dumps({"cmd": "pytest tests/test_api.py"}))["kind"], "test")
         self.assertEqual(classify("exec_command", json.dumps({"cmd": "cat backend/api.py"}))["kind"], "inspect")
