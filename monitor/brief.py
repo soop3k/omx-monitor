@@ -10,6 +10,7 @@ from urllib.request import Request, urlopen
 
 from .access import save_config
 from .common import redact, shorten
+from .file_edits import ranked_edits
 
 CONFIG = Path.home() / ".config" / "omx-monitor" / "summary.json"
 TASK_REF = re.compile(r"\bOpenSpec\s+([a-zA-Z0-9_-]+)\s+task\s+(\d+(?:\.\d+)+)\b", re.I)
@@ -39,7 +40,7 @@ def task_description(agent):
 
 def file_facts(agent):
     edits = (agent.get("progress") or {}).get("activity", {}).get("edits", [])
-    return list(reversed(edits[-6:]))
+    return ranked_edits(edits)[:8]
 
 
 def evidence(agent):
@@ -55,7 +56,8 @@ def evidence(agent):
         "updates": [shorten(redact(item.get("text", "")), 500) for item in progress.get("updates", [])[-4:]],
         "edits": [{"id": str(index), "file": Path(item["path"]).name,
                    "operation": item.get("operation"), "outcome": item.get("outcome"),
-                   "added": item.get("added"), "removed": item.get("removed")}
+                   "added": item.get("added"), "removed": item.get("removed"),
+                   "symbols": item.get("symbols", [])[:8]}
                   for index, item in enumerate(file_facts(agent))],
         "actions": [{"kind": item.get("kind"), "label": item.get("label"),
                      "files": [Path(name).name for name in item.get("files", [])[:4]],
@@ -76,8 +78,9 @@ def request_summary(config, facts):
                 "Current: meaningful task-level progress, what is being implemented or verified and why, "
                 "not shell commands, code snippets, filenames alone or tool names. "
                 "Do not invent details, success, or intentions; distinguish planned from completed work. "
-                "Also return optional file_summaries: an array of objects with id and description (max 140 characters). "
-                "Use only edit ids from the input. Describe the purpose of each edit only if supported by the agent messages, plan and file evidence. "
+                "Also return file_summaries: an array of objects with id and description (one Polish sentence, max 200 characters), for as many input edits as evidence supports. "
+                "Use only edit ids from the input. Explain the specific change in that file and why it matters, based on the agent messages, plan and affected symbol names. "
+                "Prefer concrete behavior, functions or tests over generic wording. If the purpose is unclear but affected symbols are known, describe which definitions are involved without inventing their behavior. "
                 "Do not infer functionality merely from a filename or line count. Omit uncertain descriptions. "
                 "Never describe attempted edits as completed. When evidence is insufficient, explicitly say so."
             )},
@@ -103,7 +106,7 @@ def request_summary(config, facts):
             continue
         identity, description = item.get("id"), item.get("description")
         if isinstance(identity, str) and identity in valid_ids and isinstance(description, str) and description.strip():
-            descriptions[identity] = shorten(redact(description), 140)
+            descriptions[identity] = shorten(redact(description), 200)
     result["file_summaries"] = descriptions
     return result
 
@@ -134,7 +137,7 @@ class Briefs:
                 continue
             for agent in run["agents"]:
                 agent["task_description"] = task_description(agent)
-                if self.config and agent.get("display_status") in ACTIVE:
+                if self.config and agent.get("display_status") in ACTIVE and agent.get("live_view", True):
                     candidates.append(agent)
 
         if not self.config:
