@@ -109,7 +109,7 @@ const AgentActivity = (() => {
   }
 
   function goal(agent) {
-    if (agent.brief?.goal) return compact(agent.brief.goal, 220);
+    if (agent.brief?.goal) return agent.brief.goal.trim();
     if (agent.task_description) return compact(agent.task_description, 220);
     const raw = String(agent.delegated_task || agent.task || "").trim();
     if (/^<(?:skill|skills|environment_context|system-reminder)\b/i.test(raw)) return "Brak rzeczywistego celu w logu.";
@@ -164,7 +164,7 @@ const AgentActivity = (() => {
     const lastSpecific = [...(activity?.timeline || [])].reverse().find(specific) || (specific(recent) ? recent : null);
 
     if (active(agent)) {
-      if (agent.brief?.current) return compact(agent.brief.current, 240);
+      if (agent.brief?.current) return agent.brief.current.trim();
       const step = agent.progress?.plan?.find(item => item.status === "in_progress");
       if (step?.step) return compact(step.step, 240);
       if (update && (!lastSpecific || timestamp(latest?.time) >= timestamp(lastSpecific.time))) return update;
