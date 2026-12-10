@@ -85,10 +85,11 @@ class MonitorTest(unittest.TestCase):
         with patch("monitor.service.process_scan", return_value=(processes, {str(root): 12}, [])), \
              patch("monitor.service.discover", return_value=({home1, home2}, set(), [])):
             data = monitor.scan(force=True)
-            self.assertEqual(len(data["runs"]), 2)
+            self.assertEqual(len(data["runs"]), 1)
             self.assertTrue(data["runs"][0]["active"])
             self.assertEqual(len(data["runs"][0]["agents"]), 2)
-            self.assertFalse(data["runs"][1]["active"])
+            with self.assertRaises(LookupError):
+                monitor.details("other")
             page = monitor.details("child", limit=2, tail=True)
             self.assertEqual(page["total"], 4)
             self.assertEqual(page["offset"], 2)
