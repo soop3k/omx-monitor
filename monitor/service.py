@@ -118,6 +118,43 @@ def resolve_agent_status(agent, run_active, now):
     return status, source
 
 
+def live_agent(agent, group, agents, now):
+    """Only show current work, not a recently read historical child transcript."""
+    if not group["active"]:
+        return False
+    status = agent.get("display_status")
+    if status not in {"working", "running", "busy", "draining", "unknown"}:
+        return False
+    last = agent.get("last") or 0
+    start = agent.get("start") or 0
+    if status == "unknown":
+        if not start or not 0 <= now - start <= 120:
+            return False
+    elif not last or not 0 <= now - last <= STALE_AFTER_SECONDS:
+        return False
+    if agent.get("pid"):
+        return True
+    # Native children can share the leader process. Require an explicit
+    # parent chain inside this session and evidence from its current turn.
+    seen = {agent["id"]}
+    current = agent
+    while current.get("parent"):
+        parent_id = current["parent"]
+        if parent_id in seen or parent_id not in agents:
+            return False
+        seen.add(parent_id)
+        parent = agents[parent_id]
+        if parent.get("display_status") in {"done", "completed", "failed", "error", "interrupted", "offline"}:
+            return False
+        turn_start = parent.get("turn_start")
+        if turn_start and max(last, start) < turn_start:
+            return False
+        if parent.get("pid"):
+            return True
+        current = parent
+    return False
+
+
 def reply_target(agent, agents):
     """Native subagents share their parent's terminal; never paste into a guessed pane."""
     current = agent
@@ -346,6 +383,9 @@ class RunGrouper:
                 target, reason = reply_target(agent, self.agents) if agent["id"] in self.agents else (None, reply_reason(agent))
                 agent["reply_reason"] = reason
                 agent["reply_via"] = target["name"] if target and target["id"] != agent["id"] else None
+            members = {agent["id"]: agent for agent in group["agents"]}
+            for agent in group["agents"]:
+                agent["live_view"] = live_agent(agent, group, members, now)
             group["agents"].sort(key=lambda agent: (
                 bool(agent.get("parent")), agent.get("start") or 0, agent["name"],
             ))
@@ -380,7 +420,7 @@ class Monitor:
                 if not worker.get("matched"):
                     grouper.add_unmapped_worker(worker)
             self.snapshot = {
-                "runs": grouper.finish(now), "now": now,
+                "runs": [group for group in grouper.finish(now) if group["active"]], "now": now,
                 "homes": sorted(map(str, homes)), "warnings": warnings, "days": self.config.days,
             }
             self.briefs.enrich(self.snapshot["runs"])
