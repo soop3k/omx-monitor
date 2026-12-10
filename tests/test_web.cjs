@@ -110,3 +110,21 @@ test("AI goal and current summary retain the complete generated text", () => {
   assert.equal(activity.goal(agent), goal);
   assert.equal(activity.summary(agent), current);
 });
+
+test("live pane honors backend current-session evidence", () => {
+  const agents = [
+    {id: "old", display_status: "working", start: 10, live_view: false},
+    {id: "current", display_status: "working", start: 20, live_view: true},
+  ];
+  assert.deepEqual(activity.liveAgents(agents, 100).map(row => row.id), ["current"]);
+});
+
+test("file ranking prioritizes recorded edits and patch size", () => {
+  const edits = [
+    {path: "small.py", operation: "update", added: 2, removed: 1},
+    {path: "large.py", operation: "add", added: 30, removed: 0},
+    {path: "uncertain.py", operation: "possible", added: 100},
+    {path: "failed.py", operation: "update", added: 200, outcome: "error"},
+  ];
+  assert.deepEqual(activity.rankedEdits(edits).map(row => row.path), ["large.py", "small.py", "uncertain.py", "failed.py"]);
+});
