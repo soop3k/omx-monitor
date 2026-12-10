@@ -2,7 +2,7 @@ import json
 import unittest
 
 from monitor.activity import Activity, classify
-from monitor.service import RunGrouper, link_delegations, resolve_agent_status, reply_target
+from monitor.service import RunGrouper, link_delegations, resolve_agent_status, reply_target, live_agent
 from monitor.transcript import Transcript
 
 
@@ -61,6 +61,17 @@ class ActivityTest(unittest.TestCase):
         self.assertEqual(resolve_agent_status({**agent, "pid": None}, False, 101)[0], "offline")
         self.assertEqual(resolve_agent_status({**agent, "team_status": "running"}, True, 1000)[0], "stale")
         self.assertEqual(resolve_agent_status({**agent, "status": "idle", "pid": None}, True, 1000)[0], "stale")
+
+    def test_live_view_rejects_children_from_previous_turns(self):
+        group = {"active": True}
+        root = {"id": "root", "pid": 42, "display_status": "working", "turn_start": 100}
+        old = {"id": "old", "parent": "root", "display_status": "working", "start": 60, "last": 90}
+        current = {"id": "current", "parent": "root", "display_status": "working", "start": 105, "last": 110}
+        agents = {item["id"]: item for item in (root, old, current)}
+        self.assertFalse(live_agent(old, group, agents, 120))
+        self.assertTrue(live_agent(current, group, agents, 120))
+        self.assertFalse(live_agent(current, {"active": False}, agents, 120))
+        self.assertFalse(live_agent(current, group, agents, 500))
 
     def test_completed_turn_clears_pending_tools(self):
         transcript = Transcript()
