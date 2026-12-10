@@ -37,6 +37,11 @@ def task_description(agent):
     return ""
 
 
+def file_facts(agent):
+    edits = (agent.get("progress") or {}).get("activity", {}).get("edits", [])
+    return list(reversed(edits[-6:]))
+
+
 def evidence(agent):
     progress = agent.get("progress") or {}
     activity = progress.get("activity") or {}
@@ -48,6 +53,10 @@ def evidence(agent):
         "role": agent.get("role"),
         "plan": progress.get("plan", []),
         "updates": [shorten(redact(item.get("text", "")), 500) for item in progress.get("updates", [])[-4:]],
+        "edits": [{"id": str(index), "file": Path(item["path"]).name,
+                   "operation": item.get("operation"), "outcome": item.get("outcome"),
+                   "added": item.get("added"), "removed": item.get("removed")}
+                  for index, item in enumerate(file_facts(agent))],
         "actions": [{"kind": item.get("kind"), "label": item.get("label"),
                      "files": [Path(name).name for name in item.get("files", [])[:4]],
                      "outcome": item.get("outcome")}
@@ -67,7 +76,10 @@ def request_summary(config, facts):
                 "Current: meaningful task-level progress, what is being implemented or verified and why, "
                 "not shell commands, code snippets, filenames alone or tool names. "
                 "Do not invent details, success, or intentions; distinguish planned from completed work. "
-                "When evidence is insufficient, explicitly say so."
+                "Also return optional file_summaries: an array of objects with id and description (max 140 characters). "
+                "Use only edit ids from the input. Describe the purpose of each edit only if supported by the agent messages, plan and file evidence. "
+                "Do not infer functionality merely from a filename or line count. Omit uncertain descriptions. "
+                "Never describe attempted edits as completed. When evidence is insufficient, explicitly say so."
             )},
             {"role": "user", "content": json.dumps(facts, ensure_ascii=False)},
         ],
@@ -82,7 +94,18 @@ def request_summary(config, facts):
     brief = json.loads(result["choices"][0]["message"]["content"])
     if not isinstance(brief, dict) or not all(isinstance(brief.get(key), str) and brief[key].strip() for key in ("goal", "current")):
         raise ValueError("Invalid summary")
-    return {key: shorten(redact(brief[key]), 240) for key in ("goal", "current")}
+    result = {key: shorten(redact(brief[key]), 240) for key in ("goal", "current")}
+    valid_ids = {item["id"] for item in facts.get("edits", [])}
+    descriptions = {}
+    rows = brief.get("file_summaries")
+    for item in rows[:12] if isinstance(rows, list) else []:
+        if not isinstance(item, dict):
+            continue
+        identity, description = item.get("id"), item.get("description")
+        if isinstance(identity, str) and identity in valid_ids and isinstance(description, str) and description.strip():
+            descriptions[identity] = shorten(redact(description), 140)
+    result["file_summaries"] = descriptions
+    return result
 
 
 class Briefs:
@@ -138,12 +161,20 @@ class Briefs:
                 oldest = min(self.attempted, key=self.attempted.get)
                 self.attempted.pop(oldest, None)
                 self.cache.pop(oldest, None)
-            threading.Thread(target=self.generate, args=(identity, agent.get("last"), evidence(agent)),
+            threading.Thread(target=self.generate, args=(identity, agent.get("last"), evidence(agent), file_facts(agent)),
                              daemon=True, name="agent-brief").start()
 
-    def generate(self, identity, last, facts):
+    def generate(self, identity, last, facts, edits=None):
         try:
             brief = request_summary(self.config, facts)
+            descriptions = brief.pop("file_summaries", {})
+            # Keep the actual local path and edit revision server-side. A newer
+            # edit must not inherit the description of an older operation.
+            brief["file_summaries"] = [
+                {"path": item["path"], "time": item.get("time"), "operation": item.get("operation"),
+                 "outcome": item.get("outcome"), "description": descriptions[str(index)]}
+                for index, item in enumerate(edits or []) if str(index) in descriptions
+            ]
             with self.lock:
                 self.cache[identity] = {**brief, "time": time.time(), "last": last}
                 self.error = False
