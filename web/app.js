@@ -144,15 +144,15 @@ function renderOverview(run) {
   const heading = node("div", "section-title");
   heading.append(node("h2", "", run.title), node("span", "pill " + (run.active ? "running" : "offline"), run.active ? "Sesja uruchomiona" : "Offline"));
   const usage = run.token_usage || {};
-  const measured = usage.coverage?.total_tokens || 0;
+  const measured = usage.coverage?.uncached_tokens || 0;
   const started = run.agents.map(agent => agent.start).filter(Boolean);
   const elapsed = started.length ? duration((run.active ? Date.now() / 1000 : run.last) - Math.min(...started)) : "—";
   const metrics = node("div", "metrics");
   metrics.append(
     metric("Agenci / wątki", run.agents.length),
     metric("Praca / oczekiwanie", run.active ? run.agents.filter(agent => AgentActivity.active(agent)).length + " / " + run.agents.filter(agent => ["waiting", "idle", "blocked"].includes(agent.display_status)).length : "0 / 0", run.agents.filter(agent => agent.display_status === "stale").length + " bez aktualnej aktywności"),
-    metric("Tokeny tej sesji", formatNumber(usage.total_tokens),
-      measured + "/" + (usage.thread_count ?? run.agents.length) + " wątków z pomiarem · nie kredyty"),
+    metric("Tokeny sesji bez cache", formatNumber(usage.uncached_tokens),
+      measured + "/" + (usage.thread_count ?? run.agents.length) + " wątków z pomiarem · bez cache"),
     metric("Czas od pierwszego wątku", elapsed)
   );
   overview.append(heading, node("p", "path", run.cwd), node("p", "path", run.id + " · " + run.evidence.join(", ")), metrics);
@@ -160,7 +160,7 @@ function renderOverview(run) {
     .sort((a, b) => b.token_activity.tokens - a.token_activity.tokens);
   if (heavy.length) {
     const alert = node("div", "token-session-alert");
-    alert.append(node("strong", "", "▲ Wysokie zużycie tokenów · ostatnie 5 min"));
+    alert.append(node("strong", "", "▲ Wysokie zużycie tokenów bez cache · ostatnie 5 min"));
     for (const agent of heavy.slice(0, 5)) {
       const link = button(agent.name + " · " + formatNumber(agent.token_activity.tokens), () => selectAgent(agent.id));
       link.className = "token-" + agent.token_activity.level;
@@ -294,16 +294,15 @@ function tokenIndicator(agent, expanded = false) {
   const short = value => typeof value === "number"
     ? new Intl.NumberFormat("pl-PL", {notation: "compact", maximumFractionDigits: 1}).format(value) : "—";
   const panel = node("div", "token-indicator token-" + level);
-  const title = node("span", "token-label", "Tokeny: ");
-  title.append(node("strong", "", short(agent.tokens?.total_tokens)));
+  const title = node("span", "token-label", "Bez cache: ");
+  title.append(node("strong", "", short(agent.uncached_tokens)));
   panel.append(title, node("span", "token-window", "5 min: " + short(usage.tokens)));
   if (level === "warning" || level === "high") panel.append(node("strong", "token-alert", level === "high" ? "▲ Bardzo wysokie" : "▲ Wysokie"));
-  panel.title = "Łącznie: " + formatNumber(agent.tokens?.total_tokens) +
+  panel.title = "Łącznie bez cache: " + formatNumber(agent.uncached_tokens) +
     " · Zarejestrowano w ostatnich 5 min: " + formatNumber(usage.tokens) +
-    " · " + labels[level] + ". Progi: 100 tys. / 300 tys. tokenów na 5 min. Pomiar obejmuje cached input; nie oznacza kosztu API.";
+    " · " + labels[level] + ". Progi: 20 tys. / 60 tys. tokenów na 5 min. Wejście bez cache + wyjście; nie jest to kwota rozliczenia.";
   if (expanded) {
     panel.append(node("span", "", "Średnio / min (okno 5 min): " + formatNumber(usage.per_minute)),
-      node("span", "", "Cached input w oknie: " + formatNumber(usage.cached_tokens)),
       node("small", "token-explanation", "Pomiar na podstawie różnic liczników w oknie 5 min; przy niepełnych logach może zaniżać zużycie. " + labels[level] + "."));
   }
   return panel;
@@ -484,7 +483,7 @@ function detailSummary(agent) {
   panel.append(pill(AgentActivity.status(agent), agent.status_source), agentBrief(agent));
   const stats = node("div", "detail-stats");
   const steps = agent.progress?.plan || [];
-  stats.append(metric("Tokeny agenta", formatNumber(agent.tokens?.total_tokens)),
+  stats.append(metric("Tokeny agenta bez cache", formatNumber(agent.uncached_tokens)),
     metric("Used Skills", (agent.used_skills || []).length || "—"));
   if (steps.length) stats.append(metric("Plan", steps.filter(step => step.status === "completed").length + "/" + steps.length));
   panel.append(stats, tokenIndicator(agent, true));
@@ -511,11 +510,10 @@ function renderDetailHeader(agent) {
   $("detail-meta").textContent = agent.id + " · " + (agent.model || "model nieznany");
   const tokens = agent.tokens || {};
   const grid = node("div", "detail-stats");
-  grid.append(metric("Łącznie", formatNumber(tokens.total_tokens)),
-    metric("Wejście", formatNumber(tokens.input_tokens)),
+  grid.append(metric("Łącznie bez cache", formatNumber(agent.uncached_tokens)),
+    metric("Wejście bez cache", formatNumber(agent.uncached_input_tokens)),
     metric("Wyjście", formatNumber(tokens.output_tokens)),
-    metric("Cached input", formatNumber(tokens.cached_input_tokens), "część wejścia"),
-    metric("Reasoning", formatNumber(tokens.reasoning_output_tokens), "część wyjścia"));
+    metric("Reasoning", formatNumber(tokens.reasoning_output_tokens), "część wyjścia; nie dolicza się ponownie"));
   $("usage").replaceChildren(tokenIndicator(agent, true), grid, node("small", "", "Wyłącznie wątek tego agenta. Źródło: " + (agent.usage_source || "brak danych") + " · nie kredyty konta."));
 }
 
