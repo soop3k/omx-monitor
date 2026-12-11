@@ -295,3 +295,20 @@ main { min-width: 0; padding: 22px; }
 .edit-added { color: var(--green); }
 .edit-removed { color: var(--red); }
 .edited-file-description { font-size: 12px; color: var(--text); white-space: normal; overflow-wrap: anywhere; line-height: 1.5; }
+
+/* Token pressure: neutral text when unmeasured, color only measured activity. */
+.token-indicator { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; line-height: 1.5; }
+.token-indicator .token-label { color: var(--text); white-space: nowrap; }
+.token-indicator .token-window { white-space: nowrap; }
+.token-normal .token-window { color: var(--green); }
+.token-warning .token-window, .token-warning .token-alert, .token-session-alert .token-warning { color: var(--amber); }
+.token-high .token-window, .token-high .token-alert, .token-session-alert .token-high { color: var(--red); }
+.token-unknown .token-window { color: var(--muted); }
+.agent-row > .token-indicator { grid-column: 2 / -1; margin-top: -3px; font-size: 10px; }
+.live-compact > .token-indicator { padding: 6px 9px; background: var(--bg); border-radius: 6px; }
+.token-indicator.token-high { border-left: 3px solid var(--red); padding-left: 7px; }
+.token-indicator.token-warning { border-left: 3px solid var(--amber); padding-left: 7px; }
+.token-explanation { flex-basis: 100%; font-size: 11px; color: var(--muted); }
+.token-session-alert { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 10px 0 15px; padding: 8px 10px; border-left: 3px solid var(--amber); background: var(--panel); border-radius: 5px; font-size: 12px; }
+.token-session-alert > strong { color: var(--amber); font-size: 12px; }
+.token-session-alert button { font-size: 11px; padding: 3px 7px; }
