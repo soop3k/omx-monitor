@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest.mock import patch, MagicMock
 
-from monitor.brief import evidence, file_facts, request_summary, current_description
+from monitor.brief import Briefs, evidence, file_facts, request_summary, current_description
 
 
 class FileBriefTest(unittest.TestCase):
@@ -71,3 +71,24 @@ class FileBriefTest(unittest.TestCase):
         self.assertEqual(facts["status"], "working")
         self.assertEqual(facts["current_actions"][0]["outcome"], "requested")
         self.assertEqual(len(facts["actions"]), 1)
+
+    def test_unchanged_cached_summary_does_not_expire(self):
+        monitor = Briefs()
+        monitor.config = {"model": "test", "api_key": "test"}
+        monitor.busy = True
+        agent = {"id": "agent", "display_status": "working", "task": "Implement API", "last": 20}
+        monitor.cache["agent"] = {
+            "goal": "Implementacja API", "current": "Weryfikuje filtry.",
+            "time": 1, "last": 20, "goal_key": "Implement API",
+        }
+        with patch("monitor.brief.time.time", return_value=500):
+            monitor.enrich([{"active": True, "agents": [agent]}])
+            self.assertEqual(agent["brief"]["current"], "Weryfikuje filtry.")
+            self.assertFalse(agent["brief_pending"])
+            agent["last"] = 21
+            monitor.enrich([{"active": True, "agents": [agent]}])
+            self.assertEqual(agent["brief"]["goal"], "Implementacja API")
+            self.assertNotIn("current", agent["brief"])
+            agent["task"] = "Build UI"
+            monitor.enrich([{"active": True, "agents": [agent]}])
+            self.assertNotIn("brief", agent)
