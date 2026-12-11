@@ -312,3 +312,11 @@ main { min-width: 0; padding: 22px; }
 .token-session-alert { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 10px 0 15px; padding: 8px 10px; border-left: 3px solid var(--amber); background: var(--panel); border-radius: 5px; font-size: 12px; }
 .token-session-alert > strong { color: var(--amber); font-size: 12px; }
 .token-session-alert button { font-size: 11px; padding: 3px 7px; }
+
+/* API-equivalent estimates use the same compact layout as token pressure. */
+.token-critical .token-window, .token-critical .token-alert,
+.token-session-alert .token-critical { color: var(--red); font-weight: 800; }
+.token-indicator.token-critical { border-left: 3px solid var(--red); padding-left: 7px; background: rgba(251, 146, 153, .08); }
+.cost-ranking { border-left-color: var(--line); }
+.cost-ranking > strong { color: var(--muted); }
+.cost-indicator .token-alert { white-space: normal; }
