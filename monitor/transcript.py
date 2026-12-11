@@ -17,13 +17,24 @@ TOOL_CALLS = {
     "web_search_call", "mcp_tool_call",
 }
 TOOL_RESULTS = {"function_call_output", "custom_tool_call_output", "mcp_tool_call_output"}
-CONTEXT_PREFIXES = ("<environment_context>", "<permissions instructions>", "# AGENTS.md instructions", "<skill>", "<skills>", "<system-reminder>", "<developer_instructions>")
+CONTEXT_TAGS = (
+    "skill", "skills", "environment_context", "system-reminder",
+    "developer_instructions", "subagent_notification",
+)
+CONTEXT_NAMES = "|".join(re.escape(tag) for tag in CONTEXT_TAGS)
+CONTEXT_BLOCK = re.compile(
+    r"<(" + CONTEXT_NAMES + r")\b[^>]*>.*?</\1\s*>", re.S | re.I
+)
+CONTEXT_START = re.compile(
+    r"^(?:<(?:" + CONTEXT_NAMES + r"|permissions instructions)\b|# AGENTS\.md instructions)", re.I
+)
 
 
 def user_goal(value):
-    # Skill and environment injection must not overwrite the actual assignment.
-    value = re.sub(r"<(?:skill|skills|environment_context|system-reminder)\b[^>]*>.*?</(?:skill|skills|environment_context|system-reminder)>", "", value, flags=re.S | re.I).strip()
-    return "" if value.startswith(CONTEXT_PREFIXES) else value
+    # Notifications and injected context are not new user assignments.
+    value = CONTEXT_BLOCK.sub("", value).strip()
+    return "" if CONTEXT_START.match(value) else value
+
 
 
 def token_values(usage):
