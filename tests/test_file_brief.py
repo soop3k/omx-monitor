@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest.mock import patch, MagicMock
 
-from monitor.brief import evidence, file_facts, request_summary
+from monitor.brief import evidence, file_facts, request_summary, current_description
 
 
 class FileBriefTest(unittest.TestCase):
@@ -52,3 +52,22 @@ class FileBriefTest(unittest.TestCase):
         self.assertEqual([item["file"] for item in facts["edits"]], ["api.py", "tiny.py", "uncertain.py"])
         self.assertEqual(facts["edits"][0]["symbols"], changes[0]["symbols"])
         self.assertNotIn("PRIVATE_LITERAL", json.dumps(facts))
+
+    def test_current_summary_describes_phase_not_log_audit(self):
+        audit = "Zarejestrowano jedynie żądania odczytu plików kontekstowych; brak dowodów na ich odczyt."
+        facts = {"current_actions": [{"kind": "inspect", "outcome": "requested"}]}
+        result = current_description(audit, facts)
+        self.assertIn("analizę kontekstu", result)
+        self.assertNotIn("brak dowodów", result)
+        self.assertEqual(current_description("Implementuje filtry historii zadań.", facts),
+                         "Implementuje filtry historii zadań.")
+        self.assertEqual(current_description(audit, {}), "Przygotowuje się do realizacji przypisanego zadania.")
+
+    def test_current_evidence_excludes_polling_and_preserves_outcome(self):
+        facts = evidence({"display_status": "working", "progress": {"activity": {
+            "current": [{"kind": "inspect", "files": ["context.md"], "outcome": "requested", "time": "now"}],
+            "timeline": [{"kind": "inspect", "outcome": "requested"}, {"kind": "poll"}],
+        }}})
+        self.assertEqual(facts["status"], "working")
+        self.assertEqual(facts["current_actions"][0]["outcome"], "requested")
+        self.assertEqual(len(facts["actions"]), 1)
