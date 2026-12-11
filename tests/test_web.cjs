@@ -75,7 +75,7 @@ test("task descriptions and plan steps override technical polling", () => {
   };
   assert.equal(activity.goal(agent), "Import historical market data");
   assert.equal(activity.summary(agent), "Verify import retry behavior");
-  assert.equal(activity.goal({task: "<skill> injected content"}), "Brak rzeczywistego celu w logu.");
+  assert.equal(activity.goal({task: "<skill> injected content"}), "Nie zapisano celu w logu.");
   assert.equal(activity.summary({display_status: "working", summary: "const r = await tools.write_stdin({session_id: 1});"}), "Oczekuje na aktualizację opisu pracy.");
 });
 
