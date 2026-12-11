@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .activity import Activity
 from .skill_usage import SkillUsage
+from .token_usage import TokenMeter
 from .common import number, obj, parse_time, redact, shorten, text
 
 TOKEN_KEYS = (
@@ -61,6 +62,7 @@ class Transcript:
         self.fallback_messages = []
         self.message_count = 0
         self.tokens = token_values({})
+        self.token_meter = TokenMeter()
         self.usage_records = []
         self.cumulative = False
         self.usage_at = None
@@ -113,6 +115,7 @@ class Transcript:
             usage = obj(obj(payload.get("info")).get("total_token_usage"))
             if usage:
                 self.tokens = token_values(usage)
+                self.token_meter.observe(parse_time(timestamp), self.tokens)
                 self.cumulative = True
                 self.usage_at = timestamp
             if isinstance(payload.get("rate_limits"), dict):
@@ -239,6 +242,7 @@ class Transcript:
             "tool": redact(self.tool), "turn_start": self.turn_start,
             "pending": [redact(value) for value in self.pending.values()][-5:],
             "tokens": self.tokens, "usage_at": self.usage_at,
+            "token_intervals": self.token_meter.snapshot(),
             "usage_source": "cumulative" if self.cumulative else ("response records" if self.usage_records else None),
             "limits": self.limits, "malformed": self.malformed, "path": str(path),
             "turns": self.turns, "recent": self.recent,
