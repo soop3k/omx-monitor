@@ -121,26 +121,32 @@ const AgentActivity = (() => {
     return compact(label + (detail ? ": " + detail : "") + outcome, 150);
   }
 
+  function humanText(value) {
+    const raw = String(value || "").trim();
+    const clean = raw.replace(/<(skill|skills|environment_context|system-reminder|developer_instructions|subagent_notification)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "").trim();
+    return /^(?:<(?:skill|skills|environment_context|system-reminder|developer_instructions|subagent_notification|permissions instructions)\b|# AGENTS\.md instructions|(?:const|let|var)\s+\w+\s*=)|\btools\.\w+\s*\(/i.test(clean) ? "" : clean;
+  }
+
   function goal(agent) {
-    if (agent.brief?.goal) return agent.brief.goal.trim();
-    if (agent.task_description) return compact(agent.task_description, 220);
-    const raw = String(agent.delegated_task || agent.task || "").trim();
-    if (/^<(?:skill|skills|environment_context|system-reminder)\b/i.test(raw)) return "Brak rzeczywistego celu w logu.";
+    if (humanText(agent.brief?.goal)) return humanText(agent.brief.goal);
+    if (humanText(agent.task_description)) return compact(humanText(agent.task_description), 220);
+    const raw = humanText(agent.delegated_task) || humanText(agent.task);
     const ownership = /^You are the implementation owner for (.+?) only\./i.exec(raw);
     if (ownership) return compact("Implementacja: " + ownership[1], 200);
     const withoutEnvironment = raw.replace(/\s+(?:Work directly in|You are not alone;|You are not alone\.).*$/is, "");
-    return compact(withoutEnvironment, 200) || "Nie zapisano celu w logu.";
+    return compact(withoutEnvironment, 240) || "Nie zapisano celu w logu.";
   }
 
   function specific(action) {
-    return Boolean(action && (action.command || action.files?.length ||
-      !["command", "tool", "poll"].includes(action.kind)) && action.kind !== "poll");
+    return Boolean(action && phaseSummary(action));
   }
 
   function latestUpdate(agent) {
-    const update = agent.progress?.updates?.at(-1);
-    const value = compact(update?.text || agent.summary, 240);
-    return /\btools\.\w+\s*\(|^\s*(?:const|let|var)\s+\w+\s*=|^<(?:skill|skills)\b/i.test(value) ? "" : value;
+    const updates = [...(agent.progress?.updates || [])].reverse();
+    const update = updates.find(item => humanText(item.text));
+    if (update) return {text: compact(humanText(update.text), 500), time: update.time};
+    const fallback = humanText(agent.summary);
+    return fallback ? {text: compact(fallback, 400), time: null} : null;
   }
 
   function phaseSummary(action) {
@@ -157,7 +163,7 @@ const AgentActivity = (() => {
       plan: "Planowanie kolejnych etapów realizacji.",
       wait: "Oczekiwanie na rezultaty pracy.",
     };
-    return phases[action.kind] || "Brak szczegółowego opisu etapu w logu.";
+    return phases[action.kind] || "";
   }
 
   function summary(agent) {
@@ -172,26 +178,24 @@ const AgentActivity = (() => {
     if (currentStatus === "blocked") return compact(agent.progress?.last_error || "Zadanie zablokowane", 180);
 
     const update = latestUpdate(agent);
-    const latest = agent.progress?.updates?.at(-1);
     const pending = current.filter(specific).sort((a, b) => timestamp(b.time) - timestamp(a.time))[0];
     const lastSpecific = [...(activity?.timeline || [])].reverse().find(specific) || (specific(recent) ? recent : null);
+    const lastActionTime = Math.max(timestamp(pending?.time), timestamp(lastSpecific?.time));
 
     if (active(agent)) {
-      if (agent.brief?.current) return agent.brief.current.trim();
-      const step = agent.progress?.plan?.find(item => item.status === "in_progress");
-      if (step?.step) return compact(step.step, 240);
-      if (update && (!lastSpecific || timestamp(latest?.time) >= timestamp(lastSpecific.time))) return update;
-      if (pending && (!recent || timestamp(pending.time) >= timestamp(recent.time))) {
-        return phaseSummary(pending);
-      }
-      if (lastSpecific) {
-        return "Ostatni etap: " + phaseSummary(lastSpecific);
-      }
-      if (update) return "Ostatni komunikat: " + update;
-      return "Brak szczegółów bieżącej operacji w logu.";
+      if (humanText(agent.brief?.current)) return humanText(agent.brief.current);
+      const step = agent.progress?.plan?.find(item => item.status === "in_progress" && humanText(item.step));
+      if (step) return compact(humanText(step.step), 240);
+      if (update && (!lastSpecific || timestamp(update.time) >= lastActionTime)) return update.text;
+      if (pending && timestamp(pending.time) >= timestamp(lastSpecific?.time)) return phaseSummary(pending);
+      if (lastSpecific) return "Ostatni etap: " + phaseSummary(lastSpecific);
+      if (update) return update.text;
+      return "Oczekuje na aktualizację opisu pracy.";
     }
-    return update || (lastSpecific && "Ostatni etap: " + phaseSummary(lastSpecific)) ||
-      "Brak zarejestrowanej aktywności";
+    if (["done", "completed"].includes(currentStatus)) return update?.text || humanText(agent.brief?.current) || "Zadanie zakończone.";
+    if (["error", "failed", "interrupted"].includes(currentStatus)) return humanText(agent.progress?.last_error) || update?.text || "Praca przerwana.";
+    return update?.text || (lastSpecific && "Ostatni etap: " + phaseSummary(lastSpecific)) ||
+      "Oczekuje na aktualizację opisu pracy.";
   }
 
   return { active, status, compact, recentActions, sorted, groups, liveAgents, rankedEdits, actionSummary, summary, goal, timestamp };
