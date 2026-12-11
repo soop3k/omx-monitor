@@ -142,6 +142,19 @@ class ActivityTest(unittest.TestCase):
         self.assertEqual(transcript.plan[0]["step"], "Verify retry behavior")
         self.assertEqual(classify("exec", 'const r = await tools.write_stdin({session_id: 1, chars: ""});')["kind"], "poll")
 
+
+    def test_subagent_notifications_do_not_overwrite_assignment(self):
+        transcript = Transcript()
+        timestamp = "2026-12-11T07:35:11Z"
+        transcript.message(timestamp, "user", "Implement task history API")
+        notification = '<subagent_notification>{"agent_path":"child","status":{"completed":"Stopped. I made edits."}}</subagent_notification>'
+        transcript.response(timestamp, {"type": "message", "role": "user", "content": [{"text": notification}]})
+        transcript.event(timestamp, {"type": "user_message", "message": notification})
+        transcript.message(timestamp, "user", "<subagent_notification>truncated")
+        self.assertEqual(transcript.task, "Implement task history API")
+        transcript.message(timestamp, "user", notification + "\nNow run integration tests")
+        self.assertEqual(transcript.task, "Now run integration tests")
+
     def test_wait_and_delegation(self):
         activity = Activity()
         activity.begin("spawn_agent", json.dumps({"agent_type": "executor", "message": "Build API"}), "spawn", "2026-12-09T12:00:00Z")
