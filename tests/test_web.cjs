@@ -56,7 +56,7 @@ test("goal and meaningful activity remain visible despite opaque exec", () => {
   };
   assert.equal(activity.goal(agent), "Review integration tests");
   assert.equal(activity.summary(agent), "Checking API contract before running integration tests");
-  assert.equal(activity.summary({display_status: "working", progress: {activity: {current: [{kind: "command"}]}}}), "Brak szczegółów bieżącej operacji w logu.");
+  assert.equal(activity.summary({display_status: "working", progress: {activity: {current: [{kind: "command"}]}}}), "Oczekuje na aktualizację opisu pracy.");
 });
 
 test("implementation owner instructions become a concise goal", () => {
@@ -76,7 +76,7 @@ test("task descriptions and plan steps override technical polling", () => {
   assert.equal(activity.goal(agent), "Import historical market data");
   assert.equal(activity.summary(agent), "Verify import retry behavior");
   assert.equal(activity.goal({task: "<skill> injected content"}), "Brak rzeczywistego celu w logu.");
-  assert.equal(activity.summary({display_status: "working", summary: "const r = await tools.write_stdin({session_id: 1});"}), "Brak szczegółów bieżącej operacji w logu.");
+  assert.equal(activity.summary({display_status: "working", summary: "const r = await tools.write_stdin({session_id: 1});"}), "Oczekuje na aktualizację opisu pracy.");
 });
 
 test("roster groups agents by observed status without dropping finished threads", () => {
@@ -127,4 +127,19 @@ test("file ranking prioritizes recorded edits and patch size", () => {
     {path: "failed.py", operation: "update", added: 200, outcome: "error"},
   ];
   assert.deepEqual(activity.rankedEdits(edits).map(row => row.path), ["large.py", "small.py", "uncertain.py", "failed.py"]);
+});
+
+test("subagent notification and opaque command never become goal or progress", () => {
+  const notification = '<subagent_notification>{"agent_path":"child","status":{"completed":"Stopped. I made edits."}}</subagent_notification>';
+  const agent = {
+    display_status: "working", delegated_task: "Complete task history API", task: notification,
+    progress: {
+      updates: [{time: 10, text: "Weryfikuje filtry historii zadań."}, {time: 12, text: notification}],
+      activity: {last: {kind: "command", command: "opaque", time: 13}},
+    },
+  };
+  assert.equal(activity.goal(agent), "Complete task history API");
+  assert.equal(activity.summary(agent), "Weryfikuje filtry historii zadań.");
+  assert.equal(activity.goal({task: notification}), "Nie zapisano celu w logu.");
+  assert.equal(activity.goal({task: '<subagent_notification>truncated'}), "Nie zapisano celu w logu.");
 });
