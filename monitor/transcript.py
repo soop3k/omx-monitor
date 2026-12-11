@@ -69,6 +69,7 @@ class Transcript:
         self.limits = None
         self.status = "unknown"
         self.model = None
+        self.usage_models = set()
         self.start = self.last = self.turn_start = None
         self.task = self.summary = self.tool = ""
         self.pending = {}
@@ -115,7 +116,8 @@ class Transcript:
             usage = obj(obj(payload.get("info")).get("total_token_usage"))
             if usage:
                 self.tokens = token_values(usage)
-                self.token_meter.observe(parse_time(timestamp), self.tokens)
+                self.usage_models.add(self.model or "")
+                self.token_meter.observe(parse_time(timestamp), self.tokens, self.model)
                 self.cumulative = True
                 self.usage_at = timestamp
             if isinstance(payload.get("rate_limits"), dict):
@@ -198,7 +200,7 @@ class Transcript:
             self.response(timestamp, payload)
         elif kind == "token_usage_record":
             usage = obj(payload.get("token_usage") or payload.get("usage") or payload)
-            self.usage_records.append((payload.get("response_id"), token_values(usage), timestamp))
+            self.usage_records.append((payload.get("response_id"), token_values(usage), timestamp, payload.get("model") or self.model))
         elif kind in {"item.started", "item.updated", "item.completed"}:
             item = obj(record.get("item") or payload.get("item"))
             if item.get("type") == "command_execution":
@@ -217,12 +219,13 @@ class Transcript:
                 self.add(timestamp, role, value)
         if not self.cumulative and self.usage_records:
             seen, rows = set(), []
-            for response_id, usage, timestamp in self.usage_records:
+            for response_id, usage, timestamp, model in self.usage_records:
                 if response_id and response_id in seen:
                     continue
                 if response_id:
                     seen.add(response_id)
                 rows.append(usage)
+                self.usage_models.add(model or "")
                 self.usage_at = timestamp
             self.tokens = {
                 key: sum(row[key] for row in rows) if all(row[key] is not None for row in rows) else None
@@ -242,6 +245,7 @@ class Transcript:
             "tool": redact(self.tool), "turn_start": self.turn_start,
             "pending": [redact(value) for value in self.pending.values()][-5:],
             "tokens": self.tokens, "usage_at": self.usage_at,
+            "usage_models": sorted(self.usage_models),
             "token_intervals": self.token_meter.snapshot(),
             "usage_source": "cumulative" if self.cumulative else ("response records" if self.usage_records else None),
             "limits": self.limits, "malformed": self.malformed, "path": str(path),
