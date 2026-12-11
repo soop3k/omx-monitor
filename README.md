@@ -113,3 +113,30 @@ Session token totals aggregate the latest recorded cumulative counter for each d
 ### Recent token pressure (excluding cache)
 
 The roster, live cards, Details and session overview show full-rate input plus output tokens: input minus cached input, plus output (reasoning is already part of output). Yellow indicates at least 20,000 such tokens in the last five minutes; red indicates at least 60,000. The session overview links to the highest-consumption agents. Thresholds are heuristics, not billing limits or evidence of waste. Cached input remains available internally for calculating the difference but is excluded from the displayed totals and warnings. Cached tokens can still have discounted billing rates; these metrics are not currency, actual charges or account credits. The calculation uses nonnegative differences between successive cumulative samples fully inside the rolling window. If cached usage is unknown, the monitor does not assume zero cache. Sparse or missing samples can underestimate consumption; unknown measurements are shown as a dash. Response-only token records still contribute to lifetime totals but do not produce a recent-rate alert. Counter resets start a fresh measurement baseline. Warnings never stop an agent automatically.
+
+### API-equivalent cost estimates (USD, excluding cache)
+
+The agent list, live cards and Details display estimated API value over the
+recorded thread lifetime and the last five minutes. Details also show the
+observed five-minute rate multiplied by twelve, not a forecast of the bill.
+The session overview aggregates distinct threads, shows pricing coverage and
+ranks the five highest-priced agents. Click an agent to open its details.
+
+Prices are kept in `monitor/cost.py` (USD per million input/output tokens,
+standard short-context rates verified 2026-12-11 against
+https://developers.openai.com/api/docs/pricing). The estimate is
+(uncached input × input rate + output × output rate) / 1,000,000.
+Reasoning tokens are already part of output; cached input is deliberately
+excluded. These are **not actual account charges, Codex credits, or the
+cost of the dashboard's AI summary requests**. No long-context surcharges,
+processing-tier premiums, tool fees, tax or discounts are applied.
+
+Cost pressure per five-minute window: yellow at $0.50, red at $1,
+critical at $3. Token-only alerts remain available when cost cannot be
+classified. No agent is stopped automatically. Unknown models, missing
+token splits and mixed-model cumulative totals are not guessed. Recent
+intervals are priced only when both endpoint samples name the same known
+model and both input/output deltas are available. Partial session totals
+show the number of priced threads; partial recent estimates are lower
+bounds. A missing measurement is shown as a dash, never zero. The lifetime
+estimate may include earlier turns of a resumed conversation.
