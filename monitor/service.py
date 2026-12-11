@@ -8,6 +8,7 @@ from .discovery import discover, process_scan, runtime_key, team_workers
 from .common import parse_time
 from .transcript import TranscriptReader
 from .brief import Briefs
+from .cost import agent_cost, session_cost
 from .token_usage import recent_token_usage, session_token_usage, uncached_input, uncached_total
 from .reply import ReplyError, reply_reason, send_reply, validate_message
 
@@ -389,6 +390,8 @@ class RunGrouper:
                 agent["token_activity"] = recent_token_usage(agent.get("token_intervals", []), now)
                 agent["uncached_tokens"] = uncached_total(agent.get("tokens", {}))
                 agent["uncached_input_tokens"] = uncached_input(agent.get("tokens", {}))
+                agent["cost"] = agent_cost(agent, now)
+            group["cost"] = session_cost(group["agents"])
             group["agents"].sort(key=lambda agent: (
                 bool(agent.get("parent")), agent.get("start") or 0, agent["name"],
             ))
