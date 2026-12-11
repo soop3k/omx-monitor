@@ -3,6 +3,29 @@
 TOKEN_FIELDS = ("total_tokens", "input_tokens", "output_tokens", "cached_input_tokens", "reasoning_output_tokens")
 
 
+def uncached_input(tokens):
+    incoming = tokens.get("input_tokens")
+    cached = tokens.get("cached_input_tokens")
+    if type(incoming) is int and type(cached) is int and 0 <= cached <= incoming:
+        return incoming - cached
+    return None
+
+
+def uncached_total(tokens):
+    """Full-rate input plus output; cache and reasoning are not counted twice."""
+    cached = tokens.get("cached_input_tokens")
+    incoming = tokens.get("input_tokens")
+    outgoing = tokens.get("output_tokens")
+    total = tokens.get("total_tokens")
+    if type(cached) is not int or cached < 0:
+        return None
+    if type(incoming) is int and type(outgoing) is int:
+        return incoming - cached + outgoing if 0 <= cached <= incoming and outgoing >= 0 else None
+    if type(total) is int and 0 <= cached <= total and (type(incoming) is not int or cached <= incoming):
+        return total - cached
+    return None
+
+
 def session_token_usage(agents):
     unique = {agent["id"]: agent for agent in agents}
     totals, coverage = {}, {}
@@ -11,6 +34,10 @@ def session_token_usage(agents):
         known = [value for value in values if type(value) is int and value >= 0]
         totals[key] = sum(known) if known else None
         coverage[key] = len(known)
+    uncached = [uncached_total(agent.get("tokens", {})) for agent in unique.values()]
+    known = [value for value in uncached if value is not None]
+    totals["uncached_tokens"] = sum(known) if known else None
+    coverage["uncached_tokens"] = len(known)
     return {
         **totals,
         "coverage": coverage,
@@ -18,10 +45,10 @@ def session_token_usage(agents):
     }
 
 
-# Heuristic thresholds for recorded total tokens, including cached input.
+# Heuristic thresholds for full-rate input and output tokens (excluding cache).
 WINDOW_SECONDS = 300
-WARNING_TOKENS = 100_000
-HIGH_TOKENS = 300_000
+WARNING_TOKENS = 20_000
+HIGH_TOKENS = 60_000
 
 
 class TokenMeter:
@@ -34,25 +61,24 @@ class TokenMeter:
     def observe(self, timestamp, tokens):
         total = tokens.get("total_tokens")
         cached = tokens.get("cached_input_tokens")
-        if timestamp is None or type(total) is not int or total < 0:
+        full_rate = uncached_total(tokens)
+        if timestamp is None or full_rate is None:
+            # Unknown cache cannot be interpreted as zero.
+            self.previous = None
             return
         if self.previous is not None:
-            start, old_total, old_cached = self.previous
+            start, old_total, old_cached, old_full_rate = self.previous
             if timestamp < start:
                 return
-            if total < old_total:
-                # A reset is not consumption. Start a new baseline.
+            reset = full_rate < old_full_rate or cached < old_cached or (
+                type(total) is int and type(old_total) is int and total < old_total
+            )
+            if reset:
                 self.intervals.clear()
             elif timestamp - start <= WINDOW_SECONDS:
-                delta = total - old_total
-                cached_delta = None
-                if type(cached) is int and type(old_cached) is int:
-                    candidate = cached - old_cached
-                    if 0 <= candidate <= delta:
-                        cached_delta = candidate
                 self.intervals.append({"start": start, "end": timestamp,
-                                       "tokens": delta, "cached_tokens": cached_delta})
-        self.previous = (timestamp, total, cached)
+                                       "tokens": full_rate - old_full_rate})
+        self.previous = (timestamp, total, cached, full_rate)
         self.intervals = [item for item in self.intervals if item["start"] >= timestamp - WINDOW_SECONDS][-2048:]
 
     def snapshot(self):
@@ -64,13 +90,10 @@ def recent_token_usage(intervals, now):
     cutoff = now - WINDOW_SECONDS
     rows = [item for item in intervals if cutoff <= item["start"] <= item["end"] <= now]
     if not rows:
-        return {"tokens": None, "cached_tokens": None, "per_minute": None,
+        return {"tokens": None, "per_minute": None,
                 "level": "unknown", "window_seconds": WINDOW_SECONDS}
     total = sum(item["tokens"] for item in rows)
-    cached = sum(item["cached_tokens"] for item in rows) if all(
-        item["cached_tokens"] is not None for item in rows
-    ) else None
     level = "high" if total >= HIGH_TOKENS else "warning" if total >= WARNING_TOKENS else "normal"
-    return {"tokens": total, "cached_tokens": cached,
+    return {"tokens": total,
             "per_minute": round(total * 60 / WINDOW_SECONDS),
             "level": level, "window_seconds": WINDOW_SECONDS}
