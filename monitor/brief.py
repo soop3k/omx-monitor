@@ -11,6 +11,7 @@ from urllib.request import Request, urlopen
 from .access import save_config
 from .common import redact, shorten
 from .file_edits import ranked_edits
+from .transcript import user_goal
 
 CONFIG = Path.home() / ".config" / "omx-monitor" / "summary.json"
 TASK_REF = re.compile(r"\bOpenSpec\s+([a-zA-Z0-9_-]+)\s+task\s+(\d+(?:\.\d+)+)\b", re.I)
@@ -18,8 +19,12 @@ TASK_LINE = re.compile(r"^\s*[-*]\s+\[[ xX]\]\s+(\d+(?:\.\d+)+)\s+(.+)$")
 ACTIVE = {"working", "running", "busy", "draining"}
 
 
+def assignment(agent):
+    return user_goal(agent.get("delegated_task") or "") or user_goal(agent.get("task") or "")
+
+
 def task_description(agent):
-    goal = agent.get("delegated_task") or agent.get("task") or ""
+    goal = assignment(agent)
     match = TASK_REF.search(goal)
     if not match or not agent.get("cwd"):
         return ""
@@ -55,7 +60,7 @@ def evidence(agent):
     # Do not transmit raw commands, tool output, environment, paths or entire logs.
     # Agent prose and task text may still contain confidential information.
     return {
-        "goal": shorten(redact(agent.get("delegated_task") or agent.get("task") or ""), 1400),
+        "goal": shorten(redact(assignment(agent)), 1400),
         "task_description": agent.get("task_description", ""),
         "role": agent.get("role"),
         "status": agent.get("display_status") or agent.get("status"),
@@ -176,28 +181,39 @@ class Briefs:
 
     def enrich(self, runs):
         now = time.time()
-        candidates = []
+        candidates, agents = [], []
         for run in runs:
             if not run["active"]:
                 continue
             for agent in run["agents"]:
                 agent["task_description"] = task_description(agent)
+                agents.append(agent)
                 if self.config and agent.get("display_status") in ACTIVE and agent.get("live_view", True):
                     candidates.append(agent)
 
         if not self.config:
             return
         with self.lock:
-            for agent in candidates:
+            for agent in agents:
                 cached = self.cache.get(agent["id"])
-                if cached and now - cached["time"] <= 180:
-                    agent["brief"] = cached
-                agent["brief_pending"] = not cached or now - cached["time"] > 180
+                agent.pop("brief", None)
+                agent.pop("brief_pending", None)
+                goal_key = shorten(redact(assignment(agent)), 1400)
+                if cached and cached.get("goal_key") != goal_key:
+                    cached = None
+                if cached:
+                    unchanged = cached["last"] == agent.get("last")
+                    if unchanged or now - cached["time"] <= 180:
+                        agent["brief"] = {key: value for key, value in cached.items() if key != "goal_key"}
+                    else:
+                        agent["brief"] = {"goal": cached["goal"], "time": cached["time"]}
+                agent["brief_pending"] = not cached or cached["last"] != agent.get("last")
             if self.busy or now - self.last_request < 15:
                 return
             eligible = [agent for agent in candidates
                         if now - self.attempted.get(agent["id"], 0) >= 60
-                        and (not self.cache.get(agent["id"]) or self.cache[agent["id"]]["last"] != agent.get("last"))]
+                        and (not self.cache.get(agent["id"]) or self.cache[agent["id"]]["last"] != agent.get("last")
+                             or self.cache[agent["id"]].get("goal_key") != shorten(redact(assignment(agent)), 1400))]
             if not eligible:
                 return
             agent = min(eligible, key=lambda item: self.attempted.get(item["id"], 0))
@@ -224,7 +240,7 @@ class Briefs:
                 for index, item in enumerate(edits or []) if str(index) in descriptions
             ]
             with self.lock:
-                self.cache[identity] = {**brief, "time": time.time(), "last": last}
+                self.cache[identity] = {**brief, "time": time.time(), "last": last, "goal_key": facts.get("goal", "")}
                 self.error = False
         except Exception:
             # No credentials or private model response in service logs.
