@@ -8,7 +8,7 @@ from .discovery import discover, process_scan, runtime_key, team_workers
 from .common import parse_time
 from .transcript import TranscriptReader
 from .brief import Briefs
-from .token_usage import session_token_usage
+from .token_usage import recent_token_usage, session_token_usage
 from .reply import ReplyError, reply_reason, send_reply, validate_message
 
 
@@ -386,6 +386,7 @@ class RunGrouper:
             members = {agent["id"]: agent for agent in group["agents"]}
             for agent in group["agents"]:
                 agent["live_view"] = live_agent(agent, group, members, now)
+                agent["token_activity"] = recent_token_usage(agent.get("token_intervals", []), now)
             group["agents"].sort(key=lambda agent: (
                 bool(agent.get("parent")), agent.get("start") or 0, agent["name"],
             ))
