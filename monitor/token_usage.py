@@ -58,16 +58,18 @@ class TokenMeter:
         self.previous = None
         self.intervals = []
 
-    def observe(self, timestamp, tokens):
+    def observe(self, timestamp, tokens, model=None):
         total = tokens.get("total_tokens")
         cached = tokens.get("cached_input_tokens")
         full_rate = uncached_total(tokens)
+        incoming = uncached_input(tokens)
+        outgoing = tokens.get("output_tokens")
         if timestamp is None or full_rate is None:
             # Unknown cache cannot be interpreted as zero.
             self.previous = None
             return
         if self.previous is not None:
-            start, old_total, old_cached, old_full_rate = self.previous
+            start, old_total, old_cached, old_full_rate, old_incoming, old_outgoing, old_model = self.previous
             if timestamp < start:
                 return
             reset = full_rate < old_full_rate or cached < old_cached or (
@@ -76,9 +78,13 @@ class TokenMeter:
             if reset:
                 self.intervals.clear()
             elif timestamp - start <= WINDOW_SECONDS:
+                split_known = all(type(value) is int for value in (incoming, outgoing, old_incoming, old_outgoing)) and incoming >= old_incoming and outgoing >= old_outgoing
                 self.intervals.append({"start": start, "end": timestamp,
-                                       "tokens": full_rate - old_full_rate})
-        self.previous = (timestamp, total, cached, full_rate)
+                                       "tokens": full_rate - old_full_rate,
+                                       "input_tokens": incoming - old_incoming if split_known else None,
+                                       "output_tokens": outgoing - old_outgoing if split_known else None,
+                                       "model": model if model == old_model else None})
+        self.previous = (timestamp, total, cached, full_rate, incoming, outgoing, model)
         self.intervals = [item for item in self.intervals if item["start"] >= timestamp - WINDOW_SECONDS][-2048:]
 
     def snapshot(self):
