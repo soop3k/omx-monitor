@@ -72,6 +72,38 @@ def evidence(agent):
     }
 
 
+AUDIT_WORDING = re.compile(
+    r"(?i)zarejestrowano jedynie|odnotowano jedynie|brak (?:dowodów|potwierdzenia)|"
+    r"nie ma (?:dowodów|potwierdzenia)|logi nie (?:potwierdzają|wykazują)"
+)
+
+
+def current_description(value, facts):
+    """Keep an overly cautious model response from becoming a log audit."""
+    if not AUDIT_WORDING.search(value):
+        return value
+    actions = facts.get("current_actions") or facts.get("actions") or []
+    action = next((item for item in reversed(actions)
+                   if item.get("kind") not in {"poll", "tool", "command"}), {})
+    kind, outcome = action.get("kind"), action.get("outcome")
+    if kind == "inspect":
+        return "Przygotowuje się do realizacji zadania, rozpoczynając analizę kontekstu projektu."
+    if kind == "test":
+        return ("Ostatni etap: weryfikacja rozwiązania za pomocą testów."
+                if outcome != "requested" else "Rozpoczyna weryfikację rozwiązania za pomocą testów.")
+    if kind in {"edit", "possible_edit"}:
+        return "Pracuje nad zmianami potrzebnymi do realizacji zadania."
+    if kind == "wait":
+        return "Oczekuje na wyniki pracy subagentów."
+    if kind == "delegate":
+        return "Rozdziela zadania pomiędzy subagentów."
+    step = next((item.get("step") for item in facts.get("plan", [])
+                 if item.get("status") == "in_progress" and item.get("step")), None)
+    if step:
+        return "Planowany etap: " + step
+    return "Przygotowuje się do realizacji przypisanego zadania."
+
+
 def request_summary(config, facts):
     payload = {
         "model": config["model"],
@@ -110,6 +142,7 @@ def request_summary(config, facts):
     if not isinstance(brief, dict) or not all(isinstance(brief.get(key), str) and brief[key].strip() for key in ("goal", "current")):
         raise ValueError("Invalid summary")
     result = {key: shorten(redact(brief[key]), 240) for key in ("goal", "current")}
+    result["current"] = shorten(redact(current_description(result["current"], facts)), 240)
     valid_ids = {item["id"] for item in facts.get("edits", [])}
     descriptions = {}
     rows = brief.get("file_summaries")
