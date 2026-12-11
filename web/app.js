@@ -153,10 +153,36 @@ function renderOverview(run) {
     metric("Praca / oczekiwanie", run.active ? run.agents.filter(agent => AgentActivity.active(agent)).length + " / " + run.agents.filter(agent => ["waiting", "idle", "blocked"].includes(agent.display_status)).length : "0 / 0", run.agents.filter(agent => agent.display_status === "stale").length + " bez aktualnej aktywności"),
     metric("Tokeny sesji bez cache", formatNumber(usage.uncached_tokens),
       measured + "/" + (usage.thread_count ?? run.agents.length) + " wątków z pomiarem · bez cache"),
+    metric("Szac. koszt API sesji", formatCost(run.cost?.total_usd),
+      (run.cost?.priced_threads ?? 0) + "/" + (run.cost?.thread_count ?? run.agents.length) + " wątków wycenionych · bez cache"),
     metric("Czas od pierwszego wątku", elapsed)
   );
   overview.append(heading, node("p", "path", run.cwd), node("p", "path", run.id + " · " + run.evidence.join(", ")), metrics);
-  const heavy = run.agents.filter(agent => ["warning", "high"].includes(agent.token_activity?.level))
+  const ranked = run.agents.filter(agent => typeof agent.cost?.total_usd === "number" || typeof agent.cost?.recent_usd === "number")
+    .sort((a, b) => (b.cost.total_usd ?? -1) - (a.cost.total_usd ?? -1));
+  if (ranked.length) {
+    const ranking = node("div", "token-session-alert cost-ranking");
+    ranking.append(node("strong", "", "Najdrożsi agenci · szacunek API"));
+    for (const agent of ranked.slice(0, 5)) {
+      const link = button(agent.name + " · " + formatCost(agent.cost.total_usd), () => selectAgent(agent.id));
+      link.className = "token-" + agent.cost.level;
+      ranking.append(link);
+    }
+    overview.append(ranking);
+  }
+  const expensive = run.agents.filter(agent => ["warning", "high", "critical"].includes(agent.cost?.level))
+    .sort((a, b) => b.cost.recent_usd - a.cost.recent_usd);
+  if (expensive.length) {
+    const alert = node("div", "token-session-alert");
+    alert.append(node("strong", "", "▲ Wysokie tempo kosztów API · 5 min"));
+    for (const agent of expensive.slice(0, 5)) {
+      const link = button(agent.name + " · " + (agent.cost.recent_complete ? "" : "≥ ") + formatCost(agent.cost.recent_usd), () => selectAgent(agent.id));
+      link.className = "token-" + agent.cost.level;
+      alert.append(link);
+    }
+    overview.append(alert);
+  }
+  const heavy = run.agents.filter(agent => ["warning", "high"].includes(agent.token_activity?.level) && agent.cost?.level === "unknown")
     .sort((a, b) => b.token_activity.tokens - a.token_activity.tokens);
   if (heavy.length) {
     const alert = node("div", "token-session-alert");
@@ -287,6 +313,29 @@ function skillLabel(agent) {
   return label;
 }
 
+function formatCost(value) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  if (value > 0 && value < 0.01) return "< $0.01";
+  return "$" + value.toFixed(2);
+}
+
+function costIndicator(agent, expanded = false) {
+  const cost = agent.cost || {};
+  const level = ["normal", "warning", "high", "critical"].includes(cost.level) ? cost.level : "unknown";
+  const labels = {normal: "Normalne", warning: "Wysokie", high: "Bardzo wysokie", critical: "Krytyczne", unknown: "Niepełny pomiar"};
+  const panel = node("div", "token-indicator cost-indicator token-" + level);
+  const title = node("span", "token-label", "Est. API: ");
+  title.append(node("strong", "", formatCost(cost.total_usd)));
+  const recent = formatCost(cost.recent_usd);
+  panel.append(title, node("span", "token-window", (cost.recent_complete === false && typeof cost.recent_usd === "number" ? "≥ " : "") + recent + " / 5 min"));
+  if (["warning", "high", "critical"].includes(level)) panel.append(node("strong", "token-alert", "▲ " + labels[level]));
+  panel.title = "Szacunkowa wartość API bez cache; stawki standardowe dla krótkiego kontekstu. Nie jest to rzeczywista opłata ani kredyty Codex. Progi / 5 min: $0.50 / $1 / $3.";
+  if (expanded) panel.append(node("span", "", "Tempo godzinowe: " + formatCost(cost.hourly_usd) + " / h"),
+    node("span", "", "Model: " + (cost.model || "nieznany / mieszany")),
+    node("small", "token-explanation", "Szacunek według cen API, bez cache. Tempo godzinowe = 12 × zaobserwowany koszt z 5 min, nie prognoza rachunku. Niepełne logi lub nieznany model mogą uniemożliwić wycenę."));
+  return panel;
+}
+
 function tokenIndicator(agent, expanded = false) {
   const usage = agent.token_activity || {};
   const level = ["normal", "warning", "high"].includes(usage.level) ? usage.level : "unknown";
@@ -320,7 +369,7 @@ function agentRow(agent) {
   const identity = node("div", "agent-row-identity");
   identity.append(node("strong", "", agent.name), node("small", "", agent.role || "Agent"));
   row.append(marker, identity, node("small", "agent-row-status", STATUS[status] || status),
-    node("span", "agent-chevron", "›"), skillLabel(agent), tokenIndicator(agent));
+    node("span", "agent-chevron", "›"), skillLabel(agent), tokenIndicator(agent), costIndicator(agent));
   row.title = agent.status_source || STATUS[status] || status;
   return row;
 }
@@ -387,7 +436,7 @@ function liveCard(agent) {
   const current = newlySpawned ? "Uruchomienie zapisane — oczekuje na dane z logu." : activity.summary(agent);
   card.append(heading, node("p", "live-compact-goal", goal));
   if (current !== goal) card.append(node("p", "live-compact-current", current));
-  card.append(skillLabel(agent), tokenIndicator(agent));
+  card.append(skillLabel(agent), tokenIndicator(agent), costIndicator(agent));
   const edits = editedFilesPanel(agent);
   if (edits) card.append(edits);
   const last = activity.timestamp(agent.last);
@@ -486,7 +535,7 @@ function detailSummary(agent) {
   stats.append(metric("Tokeny agenta bez cache", formatNumber(agent.uncached_tokens)),
     metric("Used Skills", (agent.used_skills || []).length || "—"));
   if (steps.length) stats.append(metric("Plan", steps.filter(step => step.status === "completed").length + "/" + steps.length));
-  panel.append(stats, tokenIndicator(agent, true));
+  panel.append(stats, tokenIndicator(agent, true), costIndicator(agent, true));
   const edits = editedFilesPanel(agent, true);
   if (edits) panel.append(edits);
   if (agent.progress?.last_error) panel.append(progressRow("Ostatni zapisany błąd (może być historyczny)", agent.progress.last_error, "error"));
@@ -514,7 +563,7 @@ function renderDetailHeader(agent) {
     metric("Wejście bez cache", formatNumber(agent.uncached_input_tokens)),
     metric("Wyjście", formatNumber(tokens.output_tokens)),
     metric("Reasoning", formatNumber(tokens.reasoning_output_tokens), "część wyjścia; nie dolicza się ponownie"));
-  $("usage").replaceChildren(tokenIndicator(agent, true), grid, node("small", "", "Wyłącznie wątek tego agenta. Źródło: " + (agent.usage_source || "brak danych") + " · nie kredyty konta."));
+  $("usage").replaceChildren(costIndicator(agent, true), tokenIndicator(agent, true), grid, node("small", "", "Wyłącznie wątek tego agenta. Źródło: " + (agent.usage_source || "brak danych") + " · nie kredyty konta."));
 }
 
 function renderDetail() {
